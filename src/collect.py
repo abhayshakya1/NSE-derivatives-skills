@@ -3,7 +3,7 @@
   python collect.py options          # today's 1-min candles for near-money index options (run after 15:35 IST)
   python collect.py options-backfill # full history of currently listed near-money contracts
 """
-import sys, gzip, json, time, datetime as dt, pathlib
+import sys, gzip, json, time, datetime as dt, pathlib, urllib.parse
 import pandas as pd, requests
 import upstox
 
@@ -75,6 +75,46 @@ def save_by_day(df, overwrite):
         g.to_parquet(f); print("saved", f.name, len(g), flush=True)
 
 
+def expired_backfill(sym, band, days, pause=0.6):
+    """Real 1-min candles of EXPIRED options (Upstox, token needed), most recent expiry first, strikes within +-band of
+    spot `days` before expiry, candles over the last `days` calendar days of life. One file per expiry (resumable).
+    Returns False if the token died (401) so the caller stops."""
+    out = ROOT / "data/raw/opt_tape_expired"; out.mkdir(parents=True, exist_ok=True)
+    key = IDX[UNDERLYING[sym]]
+    try:
+        exps = sorted(upstox.get("/v2/expired-instruments/expiries", auth=True, instrument_key=key), reverse=True)
+    except requests.HTTPError as e:
+        print("expiries failed", sym, e.response.status_code, flush=True); return e.response.status_code != 401
+    for e in exps:
+        f = out / f"{sym}_{e}.parquet"
+        if f.exists():
+            continue
+        E = dt.date.fromisoformat(e)
+        try:
+            spot = upstox.candles(key, "days", 1, E - dt.timedelta(days), E - dt.timedelta(days + 10)).close.iloc[-1]
+            cons = upstox.get("/v2/expired-instruments/option/contract", auth=True, instrument_key=key, expiry_date=e)
+            cons = [c for c in cons if abs(c["strike_price"] / spot - 1) <= band]
+            parts = []
+            for c in cons:
+                k = urllib.parse.quote(c["instrument_key"], safe="")
+                cs = upstox.get(f"/v2/expired-instruments/historical-candle/{k}/1minute/{E}/{E - dt.timedelta(days)}",
+                                auth=True)["candles"]
+                if cs:
+                    d = pd.DataFrame(cs, columns=["ts", "open", "high", "low", "close", "volume", "oi"])
+                    parts.append(d.assign(symbol=sym, expiry=pd.Timestamp(E), strike=float(c["strike_price"]),
+                                          opt=c["instrument_type"]))
+                time.sleep(pause)
+        except requests.HTTPError as err:
+            print("stop at", sym, e, err.response.status_code, err.response.text[:120], flush=True)
+            return err.response.status_code != 401
+        if parts:
+            df = pd.concat(parts, ignore_index=True)
+            df["ts"] = pd.to_datetime(df.ts).dt.tz_localize(None)
+            df.to_parquet(f)
+        print("saved", f.name, len(cons), "contracts", sum(map(len, parts)), "bars", flush=True)
+    return True
+
+
 if __name__ == "__main__":
     cmd = sys.argv[1]
     if cmd == "index":
@@ -86,3 +126,7 @@ if __name__ == "__main__":
         windows = [(y - dt.timedelta(30 * i), y - dt.timedelta(30 * i + 29)) for i in range(3)]
         save_by_day(fetch(near_money(listed_contracts()),
                           lambda k: pd.concat([upstox.candles(k, "minutes", 1, a, b) for a, b in windows])), overwrite=False)
+    elif cmd == "expired":  # python collect.py expired NIFTY 0.02 7 [BANKNIFTY 0.02 30 ...]  (needs token)
+        for sym, band, days in zip(sys.argv[2::3], sys.argv[3::3], sys.argv[4::3]):
+            if not expired_backfill(sym, float(band), int(days)):
+                break

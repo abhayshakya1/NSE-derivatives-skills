@@ -15,11 +15,12 @@ _s.headers.update({"Accept": "application/json"})
 
 
 def _token():
+    """First `<anything with 'token'> = value` line in .env (tolerates spaces/typos in the key name)."""
     for f in (ROOT / ".env", ROOT.parent / ".env"):
         if f.exists():
             for line in f.read_text().splitlines():
-                k, _, v = line.partition("=")
-                if k.strip() in ("UPSTOX_ACCESS_TOKEN", "ACCESS_TOKEN"):
+                k, sep, v = line.partition("=")
+                if sep and "token" in k.lower():
                     return v.strip().strip("'\"")
     return os.environ.get("UPSTOX_ACCESS_TOKEN")
 
