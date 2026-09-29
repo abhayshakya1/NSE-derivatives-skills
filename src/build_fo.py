@@ -49,10 +49,25 @@ def build_index_daily():
     print(df.groupby("symbol").date.agg(["min", "max", "count"]))
 
 
+def build_participant():
+    """NSE participant-wise OI (contracts) -> data/processed/participant_oi.parquet: date, who, <columns as NSE names>."""
+    parts = []
+    for f in sorted((ROOT / "data/raw/nse_part").glob("*.csv")):
+        d = pd.read_csv(f, skiprows=1)
+        d.columns = d.columns.str.strip().str.lower().str.replace(" ", "_")
+        d = d[d.client_type.isin(["Client", "DII", "FII", "Pro"])].rename(columns={"client_type": "who"})
+        parts.append(d.assign(date=pd.Timestamp(f.stem)))
+    df = pd.concat(parts, ignore_index=True)
+    num = [c for c in df.columns if c not in ("who", "date")]
+    df[num] = df[num].apply(pd.to_numeric, errors="coerce")
+    df.to_parquet(ROOT / "data/processed/participant_oi.parquet")
+    print(df.groupby("who").date.agg(["min", "max", "count"]), "\ncolumns:", num)
+
+
 if __name__ == "__main__":
     import sys
     if sys.argv[1:] == ["idx"]:
-        build_index_daily(); sys.exit()
+        build_index_daily(); build_participant(); sys.exit()
     files = sorted(RAW.glob("*.csv.zip"))
     df = pd.concat(map(load, files), ignore_index=True)
     stem_dates = pd.to_datetime([f.name[:8] for f in files])

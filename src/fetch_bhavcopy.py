@@ -1,13 +1,14 @@
 """Download NSE daily archives per trading day:
   data/raw/nse_fo/YYYYMMDD.csv.zip  F&O bhavcopy (every futures/options contract, EOD)
   data/raw/nse_idx/YYYYMMDD.csv     official index OHLC (closing value = final settlement price on expiry days)
+  data/raw/nse_part/YYYYMMDD.csv    participant-wise OI (Client/DII/FII/Pro long/short, index & stock F&O)
 Idempotent: skips files already present; holidays return 404 and are logged to nse_fo/holidays.txt.
 Usage: python fetch_bhavcopy.py 2016-01-01 [2026-09-30]
 """
 import sys, time, datetime as dt, pathlib, requests
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-OUT, IDX = ROOT / "data/raw/nse_fo", ROOT / "data/raw/nse_idx"
+OUT, IDX, PART = ROOT / "data/raw/nse_fo", ROOT / "data/raw/nse_idx", ROOT / "data/raw/nse_part"
 UA = {"User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/124 Safari/537.36"}
 UDIFF_START = dt.date(2024, 7, 8)  # NSE switched to UDiFF bhavcopy format
 
@@ -23,6 +24,10 @@ def idx_url(d):
     return f"https://nsearchives.nseindia.com/content/indices/ind_close_all_{d:%d%m%Y}.csv"
 
 
+def part_url(d):
+    return f"https://nsearchives.nseindia.com/content/nsccl/fao_participant_oi_{d:%d%m%Y}.csv"
+
+
 def _get(s, u):
     for attempt in range(4):
         try:
@@ -33,7 +38,7 @@ def _get(s, u):
 
 
 def main(start, end):
-    OUT.mkdir(parents=True, exist_ok=True); IDX.mkdir(parents=True, exist_ok=True)
+    for d_ in (OUT, IDX, PART): d_.mkdir(parents=True, exist_ok=True)
     holidays = OUT / "holidays.txt"
     known = set(holidays.read_text().split()) if holidays.exists() else set()
     s = requests.Session(); s.headers.update(UA)
@@ -56,6 +61,13 @@ def main(start, end):
                 fi.write_bytes(r.content)
             else:
                 print("idx missing", d, None if r is None else r.status_code, flush=True)
+        fp = PART / f"{d:%Y%m%d}.csv"
+        if f.exists() and not fp.exists():
+            r = _get(s, part_url(d))
+            if r is not None and r.status_code == 200 and b"Participant wise" in r.content[:200]:
+                fp.write_bytes(r.content)
+            else:
+                print("part missing", d, None if r is None else r.status_code, flush=True)
         d += dt.timedelta(1)
 
 
