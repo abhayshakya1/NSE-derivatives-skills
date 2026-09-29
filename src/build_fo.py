@@ -17,7 +17,6 @@ def load(path):
                             "expiry": df.XpryDt, "strike": df.StrkPric, "opt": df.OptnTp, "open": df.OpnPric,
                             "high": df.HghPric, "low": df.LwPric, "close": df.ClsPric, "settle": df.SttlmPric,
                             "oi": df.OpnIntrst, "chg_oi": df.ChngInOpnIntrst, "contracts": df.TtlTradgVol, "underlying": df.UndrlygPric})
-        # ponytail: UDiFF TtlTradgVol is in shares, old CONTRACTS is lots; normalize to lots when lot size is joined later
     else:
         df = df[df.INSTRUMENT.isin(["OPTIDX", "FUTIDX"])]
         out = pd.DataFrame({"date": df.TIMESTAMP, "symbol": df.SYMBOL, "inst": df.INSTRUMENT.str[:3],
@@ -30,7 +29,30 @@ def load(path):
     return out[COLS]
 
 
+INDEX_SYMBOL = {"nifty 50": "NIFTY", "nifty bank": "BANKNIFTY", "nifty financial services": "FINNIFTY",
+                "nifty midcap select": "MIDCPNIFTY", "nifty next 50": "NIFTYNXT50", "india vix": "VIX"}
+
+
+def build_index_daily():
+    """Official NSE index OHLC per day -> data/processed/index_daily.parquet (close = expiry settlement price)."""
+    parts = []
+    for f in sorted((ROOT / "data/raw/nse_idx").glob("*.csv")):
+        d = pd.read_csv(f)
+        d = d[d["Index Name"].str.strip().str.lower().isin(INDEX_SYMBOL)]
+        parts.append(pd.DataFrame({"date": pd.Timestamp(f.stem), "symbol": d["Index Name"].str.strip().str.lower().map(INDEX_SYMBOL),
+                                   "open": pd.to_numeric(d["Open Index Value"], errors="coerce"),
+                                   "high": pd.to_numeric(d["High Index Value"], errors="coerce"),
+                                   "low": pd.to_numeric(d["Low Index Value"], errors="coerce"),
+                                   "close": pd.to_numeric(d["Closing Index Value"], errors="coerce")}))
+    df = pd.concat(parts, ignore_index=True)
+    df.to_parquet(ROOT / "data/processed/index_daily.parquet")
+    print(df.groupby("symbol").date.agg(["min", "max", "count"]))
+
+
 if __name__ == "__main__":
+    import sys
+    if sys.argv[1:] == ["idx"]:
+        build_index_daily(); sys.exit()
     files = sorted(RAW.glob("*.csv.zip"))
     df = pd.concat(map(load, files), ignore_index=True)
     stem_dates = pd.to_datetime([f.name[:8] for f in files])

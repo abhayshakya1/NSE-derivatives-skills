@@ -1,10 +1,13 @@
-"""Download NSE F&O daily bhavcopies (every futures/options contract, EOD) into data/raw/nse_fo/.
-Idempotent: skips files already present; holidays return 404 and are logged to holidays.txt.
+"""Download NSE daily archives per trading day:
+  data/raw/nse_fo/YYYYMMDD.csv.zip  F&O bhavcopy (every futures/options contract, EOD)
+  data/raw/nse_idx/YYYYMMDD.csv     official index OHLC (closing value = final settlement price on expiry days)
+Idempotent: skips files already present; holidays return 404 and are logged to nse_fo/holidays.txt.
 Usage: python fetch_bhavcopy.py 2016-01-01 [2026-09-30]
 """
 import sys, time, datetime as dt, pathlib, requests
 
-OUT = pathlib.Path(__file__).resolve().parents[1] / "data/raw/nse_fo"
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+OUT, IDX = ROOT / "data/raw/nse_fo", ROOT / "data/raw/nse_idx"
 UA = {"User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/124 Safari/537.36"}
 UDIFF_START = dt.date(2024, 7, 8)  # NSE switched to UDiFF bhavcopy format
 
@@ -16,30 +19,43 @@ def url(d):
     return f"https://nsearchives.nseindia.com/content/historical/DERIVATIVES/{d:%Y}/{mon}/fo{d:%d}{mon}{d:%Y}bhav.csv.zip"
 
 
+def idx_url(d):
+    return f"https://nsearchives.nseindia.com/content/indices/ind_close_all_{d:%d%m%Y}.csv"
+
+
+def _get(s, u):
+    for attempt in range(4):
+        try:
+            r = s.get(u, timeout=30); time.sleep(0.35); return r
+        except requests.RequestException:
+            time.sleep(5 * (attempt + 1))
+    return None
+
+
 def main(start, end):
-    OUT.mkdir(parents=True, exist_ok=True)
+    OUT.mkdir(parents=True, exist_ok=True); IDX.mkdir(parents=True, exist_ok=True)
     holidays = OUT / "holidays.txt"
     known = set(holidays.read_text().split()) if holidays.exists() else set()
     s = requests.Session(); s.headers.update(UA)
     d = start
     while d <= end:
-        f = OUT / f"{d:%Y%m%d}.csv.zip"
+        f, fi = OUT / f"{d:%Y%m%d}.csv.zip", IDX / f"{d:%Y%m%d}.csv"
         if d.weekday() < 5 and not f.exists() and str(d) not in known:
-            for attempt in range(4):
-                try:
-                    r = s.get(url(d), timeout=30)
-                    break
-                except requests.RequestException:
-                    time.sleep(5 * (attempt + 1))
-            else:
-                print("FAILED", d, flush=True); d += dt.timedelta(1); continue
-            if r.status_code == 200 and r.content[:2] == b"PK":
+            r = _get(s, url(d))
+            if r is None:
+                print("FAILED", d, flush=True)
+            elif r.status_code == 200 and r.content[:2] == b"PK":
                 f.write_bytes(r.content); print("ok", d, len(r.content), flush=True)
             elif r.status_code == 404:
                 with holidays.open("a") as h: h.write(f"{d}\n")
             else:
                 print("status", r.status_code, d, flush=True)
-            time.sleep(0.35)
+        if f.exists() and not fi.exists():
+            r = _get(s, idx_url(d))
+            if r is not None and r.status_code == 200 and r.content.startswith(b"Index Name"):
+                fi.write_bytes(r.content)
+            else:
+                print("idx missing", d, None if r is None else r.status_code, flush=True)
         d += dt.timedelta(1)
 
 
