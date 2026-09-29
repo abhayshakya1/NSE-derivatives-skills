@@ -108,7 +108,7 @@ def model_source(pts):
 
 
 # ---------------- engine ----------------
-def run(legs, name, capital, source=eod_source, slip=0.005, holdout=False, start=None, end=None, notes="", log=True):
+def run(legs, name, capital, source=eod_source, slip_mult=1.0, holdout=False, start=None, end=None, notes="", log=True):
     legs = legs.reset_index(drop=True).copy()
     legs["entry"], legs["exit"] = _stamp(legs.entry), _stamp(legs.exit)
     exp_close = pd.to_datetime(legs.expiry) + CLOSE
@@ -147,7 +147,7 @@ def run(legs, name, capital, source=eod_source, slip=0.005, holdout=False, start
     is_fut = (pts.opt == "FUT").to_numpy()
     pts["pnl"] = q * pts.groupby("leg").px.diff().fillna(0).to_numpy()
     ent, ext = (pts.kind == 0).to_numpy(), ((pts.kind == 2) & ~pts.settled).to_numpy()
-    slip_u = np.where(is_fut, np.maximum(lib.TICK, 1e-4 * p), lib.slippage(p, slip))
+    slip_u = np.where(is_fut, np.maximum(lib.TICK, 1e-4 * p), lib.slippage(p, slip_mult))
     fee_opt, fee_fut = lib.fees(p, np.where(ext, -q, q), "OPT"), lib.fees(p, np.where(ext, -q, q), "FUT")
     trade_cost = np.where(is_fut, fee_fut, fee_opt) + np.abs(q) * slip_u
     ex_stt = np.where(is_fut, 0, lib.exercise_stt(np.nan_to_num(p), q))
@@ -159,7 +159,7 @@ def run(legs, name, capital, source=eod_source, slip=0.005, holdout=False, start
     trades = (pts.pnl - pts.cost).groupby(pts.tid).sum()
     res = lib.summarize(daily, capital, trades)
     fills = pts.kind != 1
-    res.update(name=name, notes=notes, holdout=holdout, gross_pnl=pts.pnl.sum(), costs=pts.cost.sum(),
+    res.update(name=name, notes=notes, holdout=holdout, slip_mult=slip_mult, gross_pnl=pts.pnl.sum(), costs=pts.cost.sum(),
                cost_share=pts.cost.sum() / max(abs(pts.pnl.sum()), 1e-9), dropped_trades=len(bad),
                stale_fill_frac=float(1 - np.nanmean(pd.Series(liquid).reindex(pts.index).to_numpy()[fills.to_numpy()]))
                if fills.any() else 0.0)
@@ -194,7 +194,8 @@ def _log(res):
     row["by_year"] = json.dumps(res["by_year"])
     row["at"] = dt.datetime.now().isoformat(timespec="seconds")
     f = RUNS / "trials.csv"
-    pd.DataFrame([row]).to_csv(f, mode="a", header=not f.exists(), index=False)
+    old = pd.read_csv(f) if f.exists() else pd.DataFrame()
+    pd.concat([old, pd.DataFrame([row])], ignore_index=True).to_csv(f, index=False)  # tolerates new columns
 
 
 def show(res):

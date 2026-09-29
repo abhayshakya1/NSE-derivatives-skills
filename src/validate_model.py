@@ -6,7 +6,7 @@ import numpy as np, pandas as pd
 import bt, lib
 
 tape = pd.concat(pd.read_parquet(f) for f in sorted(glob.glob(str(lib.ROOT / "data/raw/opt_tape/*.parquet"))))
-last = bt.sessions()[-1]
+last = min(bt.sessions()[-1], bt.minute("nifty").index.max().normalize(), bt.minute("vix").index.max().normalize())
 tape = tape[tape.symbol.isin(["NIFTY", "BANKNIFTY"]) & tape.ts.dt.minute.isin([0, 30]) & (tape.volume > 0)
             & (tape.close >= 2) & (tape.ts.dt.normalize() <= last) & (tape.ts.dt.normalize() < tape.expiry)]
 tape = tape.reset_index(drop=True)
@@ -15,7 +15,7 @@ tape["model"] = px
 tape = tape.dropna(subset=["model"])
 tape["err"] = tape.model / tape.close - 1
 tape["hour"] = tape.ts.dt.strftime("%H:%M")
-tape["dte"] = np.ceil(lib.tau(tape.ts, tape.expiry) * 252).astype(int).clip(upper=10)
+tape["dte"] = np.minimum(np.ceil(lib.tau(tape.ts, tape.expiry) * 252), 10).astype(int)
 spot = {s: bt.minute(n) for s, n in bt.SPOT_FILE.items() if s in ("NIFTY", "BANKNIFTY")}
 tape["S"] = [spot[s].asof(t) for s, t in zip(tape.symbol, tape.ts)]
 tape["mny"] = pd.cut(np.log(tape.strike / tape.S) * np.where(tape.opt == "CE", 1, -1), [-1, -0.01, 0.005, 0.02, 0.05, 1],

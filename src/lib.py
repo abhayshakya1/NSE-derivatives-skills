@@ -8,7 +8,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 R = 0.065  # ponytail: flat INR rate; <0.5% of premium for T<3m, use a T-bill curve if rate sensitivity ever matters
 LOT = {"NIFTY": 65, "BANKNIFTY": 30, "FINNIFTY": 60, "MIDCPNIFTY": 120, "NIFTYNXT50": 25}  # NSE lots as of 2026-09
 TICK = 0.05
-W_OVERNIGHT = 0.40  # overnight share of daily NIFTY variance (open-close split, 2015-2026); recalibrate on real option tape
+W_OVERNIGHT = 0.50  # share of a session's option time value priced overnight; fit on real 1-min tape Jul-Sep 2026 (V1)
 SESSION_MIN = 375  # 09:15-15:30
 HOLDOUT = pd.Timestamp("2025-01-01")
 
@@ -109,9 +109,10 @@ def exercise_stt(intrinsic, qty):
     return 0.0015 * np.asarray(intrinsic) * np.maximum(np.asarray(qty, float), 0)
 
 
-def slippage(price, slip=0.005):
-    """Per-unit adverse fill vs mark: max(1 tick, slip * price)."""
-    return np.maximum(TICK, slip * np.asarray(price, float))
+def slippage(price, mult=1.0):
+    """Per-unit adverse fill vs mark = 1.5x half the effective spread. Spread ~ 0.043*(p/2.5)^0.63, fit on the NIFTY
+    1-min option tape (Roll estimator, Jul-Sep 2026, V2): Rs 150 option -> 0.43/unit (0.29%). mult=2 for stress."""
+    return mult * np.maximum(TICK / 2, 0.75 * 0.043 * (np.asarray(price, float) / 2.5) ** 0.63)
 
 
 # ---------- metrics ----------
