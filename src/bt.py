@@ -101,7 +101,9 @@ def model_source(pts):
         T = lib.tau(g.ts, g.expiry)
         F = S * np.exp(carry * T)
         K = g.strike.to_numpy(float)
-        iv = np.interp(np.log(np.where(K > 0, K, 1) / F), sm.k, sm.iv) * v  # sticky moneyness, flat wings
+        # smile carried in standardized moneyness k/sqrt(T) (steepens as expiry nears; F9), flat beyond the last strike
+        x = np.log(np.where(K > 0, K, 1) / F) / np.sqrt(np.maximum(T, 1e-9))
+        iv = np.interp(x, sm.k / np.sqrt(t0), sm.iv) * v
         px = lib.black76(F, K, T, iv, (g.opt == "CE").to_numpy())
         out[g.index] = np.where(g.opt == "FUT", F, px)
     return out, np.ones(len(pts), bool)

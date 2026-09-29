@@ -9,6 +9,7 @@ R = 0.065  # ponytail: flat INR rate; <0.5% of premium for T<3m, use a T-bill cu
 LOT = {"NIFTY": 65, "BANKNIFTY": 30, "FINNIFTY": 60, "MIDCPNIFTY": 120, "NIFTYNXT50": 25}  # NSE lots as of 2026-09
 TICK = 0.05
 W_OVERNIGHT = 0.50  # share of a session's option time value priced overnight; fit on real 1-min tape Jul-Sep 2026 (V1)
+E_EXTRA_DAY = 0.15  # extra time value per non-trading calendar day inside a gap (weekend = 2); from Monday bias, V1b
 SESSION_MIN = 375  # 09:15-15:30
 HOLDOUT = pd.Timestamp("2025-01-01")
 
@@ -75,7 +76,8 @@ HOLIDAYS = _holidays()
 
 def tau(ts, expiry):
     """Years (252-session basis) from timestamp(s) ts to expiry session close (15:30).
-    ts at 15:30 (or a bare date) means end of that session."""
+    ts at 15:30 (or a bare date) means end of that session. Each future session counts 1 (overnight W + intraday 1-W),
+    each non-trading calendar day (weekend/holiday) adds E_EXTRA_DAY."""
     ts = pd.DatetimeIndex(np.atleast_1d(ts))
     exp = pd.DatetimeIndex(np.atleast_1d(expiry)).normalize()
     day = ts.normalize()
@@ -84,7 +86,8 @@ def tau(ts, expiry):
     left_today = (1 - W_OVERNIGHT) * (SESSION_MIN - mins) / SESSION_MIN
     later = np.busday_count((day + pd.Timedelta(days=1)).values.astype("datetime64[D]"),
                             (exp + pd.Timedelta(days=1)).values.astype("datetime64[D]"), holidays=HOLIDAYS)
-    t = np.where(day > exp, 0.0, left_today + np.maximum(later, 0))
+    cal = (exp - day).days.to_numpy()  # calendar days to expiry; cal - later = non-trading days still ahead
+    t = np.where(day > exp, 0.0, left_today + np.maximum(later, 0) + E_EXTRA_DAY * np.maximum(cal - later, 0))
     return t / 252
 
 
@@ -166,10 +169,10 @@ if __name__ == "__main__":
     bump = (black76(22801, 22800, 5 / 252, 0.15, True) - black76(22799, 22800, 5 / 252, 0.15, True)) / 2
     assert abs(d - bump) < 1e-6 and abs(v - (black76(22800, 22800, 5 / 252, 0.1501, True) - black76(22800, 22800, 5 / 252, 0.1499, True)) / 0.0002) < 1e-3
     assert np.isnan(implied_vol(0.01, 22800, 22000, 3 / 252, True))  # below intrinsic -> NaN
-    # trading time: Tue expiry. Mon close -> 1 session; Tue 09:15 -> 1-W; Tue 15:30 -> 0; Fri close -> 2 sessions
+    # trading time: Tue expiry. Mon close -> 1 session; Tue 09:15 -> 1-W; Tue 15:30 -> 0; Fri close -> 2 sessions + weekend
     e = pd.Timestamp("2026-09-29")
     assert np.allclose(tau(["2026-09-28", "2026-09-29 09:15", "2026-09-29 15:30", "2026-09-25"], [e] * 4) * 252,
-                       [1, 1 - W_OVERNIGHT, 0, 2])
+                       [1, 1 - W_OVERNIGHT, 0, 2 + 2 * E_EXTRA_DAY])
     # costs: buy 65 NIFTY @100, sell @110 -> brokerage 40, exch 0.0003553*13650, stt 0.0015*7150, stamp 0.00003*6500
     tot = fees(100, 65) + fees(110, -65)
     exp_tot = 40 + 0.0003553 * 13650 + 1e-6 * 13650 + 0.0015 * 7150 + 0.00003 * 6500 + 0.18 * (40 + 0.0003553 * 13650 + 1e-6 * 13650)

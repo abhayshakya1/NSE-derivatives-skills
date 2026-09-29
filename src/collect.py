@@ -75,7 +75,19 @@ def save_by_day(df, overwrite):
         g.to_parquet(f); print("saved", f.name, len(g), flush=True)
 
 
-def expired_backfill(sym, band, days, pause=0.6):
+def _patient(path, tries=30):
+    """Authenticated GET that waits out Upstox's 2000-requests/30-min limit (429) instead of giving up."""
+    for _ in range(tries):
+        try:
+            return upstox.get(path, auth=True)
+        except requests.HTTPError as e:
+            if e.response.status_code != 429:
+                raise
+            print("429, sleeping 60s", flush=True); time.sleep(60)
+    raise RuntimeError("rate limit did not clear")
+
+
+def expired_backfill(sym, band, days, pause=1.0):
     """Real 1-min candles of EXPIRED options (Upstox, token needed), most recent expiry first, strikes within +-band of
     spot `days` before expiry, candles over the last `days` calendar days of life. One file per expiry (resumable).
     Returns False if the token died (401) so the caller stops."""
@@ -97,8 +109,7 @@ def expired_backfill(sym, band, days, pause=0.6):
             parts = []
             for c in cons:
                 k = urllib.parse.quote(c["instrument_key"], safe="")
-                cs = upstox.get(f"/v2/expired-instruments/historical-candle/{k}/1minute/{E}/{E - dt.timedelta(days)}",
-                                auth=True)["candles"]
+                cs = _patient(f"/v2/expired-instruments/historical-candle/{k}/1minute/{E}/{E - dt.timedelta(days)}")["candles"]
                 if cs:
                     d = pd.DataFrame(cs, columns=["ts", "open", "high", "low", "close", "volume", "oi"])
                     parts.append(d.assign(symbol=sym, expiry=pd.Timestamp(E), strike=float(c["strike_price"]),
