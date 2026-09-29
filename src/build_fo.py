@@ -1,0 +1,40 @@
+"""NSE F&O bhavcopies (old + UDiFF formats) -> data/processed/fo_index.parquet
+Keeps index futures & options only. One row per (date, symbol, expiry, strike, type)."""
+import pathlib, zipfile, pandas as pd
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+RAW = ROOT / "data/raw/nse_fo"
+COLS = ["date", "symbol", "inst", "expiry", "strike", "opt", "open", "high", "low", "close", "settle", "oi", "chg_oi", "contracts", "underlying"]
+
+
+def load(path):
+    with zipfile.ZipFile(path) as z:
+        df = pd.read_csv(z.open(z.namelist()[0]))
+    df.columns = df.columns.str.strip()
+    if "TckrSymb" in df:  # UDiFF, from 2024-07-08
+        df = df[df.FinInstrmTp.isin(["IDO", "IDF"])]
+        out = pd.DataFrame({"date": df.TradDt, "symbol": df.TckrSymb, "inst": df.FinInstrmTp.map({"IDO": "OPT", "IDF": "FUT"}),
+                            "expiry": df.XpryDt, "strike": df.StrkPric, "opt": df.OptnTp, "open": df.OpnPric,
+                            "high": df.HghPric, "low": df.LwPric, "close": df.ClsPric, "settle": df.SttlmPric,
+                            "oi": df.OpnIntrst, "chg_oi": df.ChngInOpnIntrst, "contracts": df.TtlTradgVol, "underlying": df.UndrlygPric})
+        # ponytail: UDiFF TtlTradgVol is in shares, old CONTRACTS is lots; normalize to lots when lot size is joined later
+    else:
+        df = df[df.INSTRUMENT.isin(["OPTIDX", "FUTIDX"])]
+        out = pd.DataFrame({"date": df.TIMESTAMP, "symbol": df.SYMBOL, "inst": df.INSTRUMENT.str[:3],
+                            "expiry": df.EXPIRY_DT, "strike": df.STRIKE_PR, "opt": df.OPTION_TYP, "open": df.OPEN,
+                            "high": df.HIGH, "low": df.LOW, "close": df.CLOSE, "settle": df.SETTLE_PR,
+                            "oi": df.OPEN_INT, "chg_oi": df.CHG_IN_OI, "contracts": df.CONTRACTS, "underlying": float("nan")})
+    out["date"] = pd.to_datetime(out.date, format="mixed", dayfirst=False)
+    out["expiry"] = pd.to_datetime(out.expiry, format="mixed")
+    out.loc[out.inst == "FUT", ["strike", "opt"]] = [0.0, "FUT"]
+    return out[COLS]
+
+
+if __name__ == "__main__":
+    files = sorted(RAW.glob("*.csv.zip"))
+    df = pd.concat(map(load, files), ignore_index=True)
+    stem_dates = pd.to_datetime([f.name[:8] for f in files])
+    assert set(df.date.dt.normalize().unique()) <= set(stem_dates), "date column disagrees with filename"
+    df.to_parquet(ROOT / "data/processed/fo_index.parquet")
+    print(len(df), "rows", df.date.min().date(), "->", df.date.max().date(), df.date.nunique(), "days")
+    print(df.groupby(["symbol", "inst"]).size())
