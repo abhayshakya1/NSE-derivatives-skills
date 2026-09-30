@@ -14,6 +14,11 @@ KEY = ["symbol", "expiry", "strike", "opt"]
 
 def load():
     d = pd.read_parquet(lib.ROOT / "data/processed/fo_stock.parquet")
+    # a holiday can move an expiry after listing (Jun 2023: 29th -> 28th), so one contract month carries two expiry
+    # labels; relabel every row with the month's real expiry = the one that is also a trading session
+    ses = set(d.date.unique())
+    real = pd.Series(sorted(e for e in d.expiry.unique() if e in ses))
+    d["expiry"] = d.expiry.dt.to_period("M").map(dict(zip(real.dt.to_period("M"), real)))
     d = d[(d.date < lib.HOLDOUT) & (d.expiry < lib.HOLDOUT)]
     return d[(d.inst == "FUT") & (d.close > 0)], d[d.inst == "OPT"]
 
@@ -48,6 +53,8 @@ def select(fut, opt, H):
         liq = opt[(opt.date > prev2) & (opt.date <= prev)].groupby("symbol").contracts.sum().nlargest(TOP).index
         F = fut[(fut.date == t0) & (fut.expiry == E)].set_index("symbol").close
         o = opt[(opt.date == t0) & (opt.expiry == E) & opt.symbol.isin(liq) & opt.symbol.isin(F.index)].copy()
+        if o.empty:
+            continue
         o["F"] = o.symbol.map(F).to_numpy()
         k = o.loc[(o.strike - o.F).abs().groupby(o.symbol).idxmin(), ["symbol", "strike"]]
         w = o.merge(k, on=["symbol", "strike"]).pivot_table(index=["symbol", "strike", "F"], columns="opt",
@@ -78,6 +85,7 @@ def backtest(P, opt, slip_mult=1.0, lag=False):
     """Daily MTM P&L per leg on bhavcopy closes; untraded entry(lag)/exit legs are marked at NSE settle if > 0."""
     ses = pd.DatetimeIndex(np.sort(opt.date.unique()))
     sub = opt[opt.symbol.isin(P.symbol.unique()) & opt.expiry.isin(P.expiry.unique())].set_index(KEY + ["date"]).sort_index()
+    sub = sub[~sub.index.duplicated()]
     daily, trades, gross, costs, at_settle = [], [], 0.0, 0.0, 0
     for r in P.itertuples():
         start = r.t1 if lag else r.t0
