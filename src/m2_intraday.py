@@ -34,7 +34,7 @@ def samples(sym):
     idx = idx[(idx + 1 + H < len(m)) & (day[np.minimum(idx + 1 + H, len(m) - 1)] == day[idx])]
     win = np.lib.stride_tricks.sliding_window_view(X, (WIN, 3))[idx - WIN + 1, 0]  # (n, WIN, 3), bars up to and incl. t
     dd = day[idx]
-    dow = np.eye(5, dtype=np.float32)[dd.dayofweek.clip(0, 4)]
+    dow = np.eye(5, dtype=np.float32)[np.clip(dd.dayofweek.to_numpy(), 0, 4)]
     sc = np.c_[minute[idx] / 375, gap.reindex(dd).to_numpy() * 1e2, prv.reindex(dd).to_numpy() / 10, dow].astype(np.float32)
     ret = np.log(close[idx + 1 + H] / close[idx + 1]) * 1e4               # enter one bar after the signal bar (no lookahead)
     base = np.c_[[np.log(pd.Series(np.abs(r)).rolling(k).mean().to_numpy()[idx] * 1e4 + 1e-3) for k in (5, 30, 120)]].T
