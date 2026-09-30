@@ -22,12 +22,13 @@ def straddle_pick(sym, dates):
     return pick
 
 
-def run_h12(zin=ZIN, hold=HOLD, name="H12_volratio_rv_pair", log=True):
+def run_h12(zin=ZIN, hold=HOLD, name="H12_volratio_rv_pair", log=True, lag=0):
     """Returns (res, daily, trades, E) where E has one row per trade with its side (+1 = short BANKNIFTY)."""
     ses = bt.sessions()
     ivd = pd.read_parquet(lib.ROOT / "data/processed/iv_daily.parquet").pivot_table(index="date", columns="symbol", values="iv_1w")
     r = np.log(ivd.BANKNIFTY / ivd.NIFTY).dropna()
     z = (r - r.rolling(60, min_periods=40).mean()) / r.rolling(60, min_periods=40).std()
+    z = z.shift(lag)  # lag=1: decide at close t using the surface of t-1 (what a live trader has before the EOD build)
     z = z[(z.index >= "2016-06-01") & (z.index < lib.HOLDOUT)].dropna()
     exit_of = pd.Series(ses[hold:], index=ses[:-hold])
     entries, busy_until = [], pd.Timestamp("1900-01-01")
