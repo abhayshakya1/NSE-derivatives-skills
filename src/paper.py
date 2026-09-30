@@ -2,7 +2,9 @@
   python paper.py enter    # 15:30 IST: if the next session is the weekly expiry, open paper positions at 15:28 marks
   python paper.py settle   # after closes are published: settle expired paper positions on the official close
   python paper.py report   # scoreboard -> runs/paper/report.md
-Variants: strangle1sd = short CE/PE at F +- 1.0 session-sigma; straddle_rich = short ATM straddle iff s1 < 0 (frozen HAR).
+Variants: strangle1sd = short CE/PE at F +- 1.0 session-sigma; straddle_rich = short ATM straddle iff s1 < 0 (frozen HAR)
+(P1, from 2026-10-05); weekend_long = on each SENSEX expiry day buy the next weekly ATM straddle, sell 2 sessions later
+at the 15:28 mark (P1b, from 2026-10-01).
 PAPER ONLY: market data via the read-only upstox client; nothing here can place an order."""
 import sys, gzip, json, datetime as dt
 import numpy as np, pandas as pd, requests
@@ -13,7 +15,8 @@ LEDGER, DECISIONS = PAPER / "ledger.csv", PAPER / "decisions.csv"
 UNDER = {"NIFTY": ("NSE_INDEX|Nifty 50", "NSE", "NSE_FO"), "SENSEX": ("BSE_INDEX|SENSEX", "BSE", "BSE_FO")}
 VIX_KEY, MARK = "NSE_INDEX|India VIX", dt.time(15, 28)
 CAPITAL = 5e5
-START = pd.Timestamp("2026-10-05")  # first E-1 of the pre-registered test
+START = pd.Timestamp("2026-10-05")  # first E-1 of the pre-registered P1 test
+P1B_START = pd.Timestamp("2026-10-01")  # first SENSEX expiry day of the P1b weekend-long test
 
 
 def instruments(exch):
@@ -51,41 +54,79 @@ def live_s1(sym, day, iv_var):
     return float(np.log(np.exp(x @ beta + v / 2) / iv_var))
 
 
+def chain(o, E, spot, day):
+    """15:28 marks for expiry E near spot -> (pivot CE/PE by strike, T, parity forward F, ATM strike K, ATM IV)."""
+    near = o[(o.expiry == E) & ((o.strike_price / spot - 1).abs() <= 0.03)]
+    near = near.assign(mark=[mark(k, day) for k in near.instrument_key]).dropna(subset=["mark"])
+    piv = near.pivot_table(index="strike_price", columns="instrument_type", values="mark").dropna()
+    T = float(lib.tau(pd.Timestamp.combine(day, MARK), pd.Timestamp(E))[0])
+    piv["fk"] = piv.index + (piv.CE - piv.PE) * np.exp(lib.R * T)
+    F = float(piv.loc[(piv.CE - piv.PE).abs().nsmallest(3).index, "fk"].median())
+    K = float(min(piv.index, key=lambda k: abs(k - F)))
+    iv = float(np.nanmean([lib.implied_vol(piv.loc[K, "CE"], F, K, T, True), lib.implied_vol(piv.loc[K, "PE"], F, K, T, False)]))
+    return piv, T, F, K, iv
+
+
+def leg(variant, sym, day, E, k, opt, qty, px, exit_date=None):
+    return {"variant": variant, "symbol": sym, "entry_date": day, "expiry": E, "strike": k, "opt": opt, "qty": qty,
+            "entry_mark": px, "slip": float(lib.slippage(px)) * abs(qty), "fees": float(lib.fees(px, qty)), "status": "open",
+            "exit_date": exit_date}
+
+
+def close_early(day, opts):
+    """Close paper positions whose exit_date is today at the 15:28 mark (P1b)."""
+    if not LEDGER.exists():
+        return
+    L = pd.read_csv(LEDGER)
+    if "exit_date" not in L:
+        return
+    due = L[(L.status == "open") & (L.exit_date.astype(str) == str(day))]
+    for i, r in due.iterrows():
+        o = opts[r.symbol]
+        key = o[(o.expiry.astype(str) == str(r.expiry)[:10]) & (o.strike_price == r.strike) & (o.instrument_type == r.opt)].instrument_key
+        px = mark(key.iloc[0], day) if len(key) else np.nan
+        if not np.isfinite(px):
+            continue  # no mark: stays open, flagged in the report
+        cost = float(lib.fees(px, -r.qty)) + float(lib.slippage(px)) * abs(r.qty)
+        L.loc[i, ["status", "exit_mark"]] = ["closed", px]
+        L.loc[i, "pnl"] = r.qty * (px - r.entry_mark) - r.fees - r.slip - cost
+    L.to_csv(LEDGER, index=False)
+
+
 def enter(day):
-    rows, notes = [], []
+    rows, notes, opts = [], [], {}
     for sym, (ikey, exch, seg) in UNDER.items():
         inst = instruments(exch)
         o = inst[(inst.segment == seg) & (inst.underlying_symbol == sym) & inst.instrument_type.isin(["CE", "PE"])].copy()
         o["expiry"] = pd.to_datetime(o.expiry, unit="ms").dt.date
+        opts[sym] = o
         E = min(e for e in o.expiry.unique() if e > day)
-        if next_session(day) != E:
-            notes.append({"date": day, "symbol": sym, "expiry": E, "action": "no expiry tomorrow"}); continue
+        want_p1 = pd.Timestamp(day) >= START and next_session(day) == E
+        want_p1b = sym == "SENSEX" and pd.Timestamp(day) >= P1B_START and day in set(o.expiry)
+        if not (want_p1 or want_p1b):
+            notes.append({"date": day, "symbol": sym, "expiry": E, "action": "no action today"}); continue
         spot = mark(ikey, day)
-        near = o[(o.expiry == E) & ((o.strike_price / spot - 1).abs() <= 0.03)]
-        near = near.assign(mark=[mark(k, day) for k in near.instrument_key]).dropna(subset=["mark"])
-        piv = near.pivot_table(index="strike_price", columns="instrument_type", values="mark").dropna()
-        T = float(lib.tau(pd.Timestamp.combine(day, MARK), pd.Timestamp(E))[0])
-        piv["fk"] = piv.index + (piv.CE - piv.PE) * np.exp(lib.R * T)
-        F = float(piv.loc[(piv.CE - piv.PE).abs().nsmallest(3).index, "fk"].median())
-        K = float(min(piv.index, key=lambda k: abs(k - F)))
-        iv = float(np.nanmean([lib.implied_vol(piv.loc[K, "CE"], F, K, T, True), lib.implied_vol(piv.loc[K, "PE"], F, K, T, False)]))
-        w = 1.0 * iv * np.sqrt(T) * F
-        s1 = live_s1(sym, day, iv ** 2 * T)
-        ctx = {"date": day, "symbol": sym, "expiry": E, "spot": spot, "F": F, "atm_iv": iv, "tau_sessions": T * 252, "w": w, "s1": s1}
+        piv, T, F, K, iv = chain(o, E, spot, day)
         lot = lib.LOT[sym]
-        calls, puts = piv.index[(piv.index >= F + w)], piv.index[(piv.index <= F - w)]
-        legs = {"strangle1sd": [("CE", calls.min()), ("PE", puts.max())] if len(calls) and len(puts) else [],
-                "straddle_rich": [("CE", K), ("PE", K)] if s1 < 0 else []}
-        for variant, lg in legs.items():
-            if not lg:
-                notes.append({**ctx, "action": f"{variant}: skipped ({'not rich' if variant == 'straddle_rich' else 'no strikes'})"}); continue
-            for opt, k in lg:
-                px = float(piv.loc[k, opt])
-                rows.append({"variant": variant, "symbol": sym, "entry_date": day, "expiry": E, "strike": k, "opt": opt,
-                             "qty": -lot, "entry_mark": px, "slip": float(lib.slippage(px)) * lot,
-                             "fees": float(lib.fees(px, -lot)), "status": "open"})
-            notes.append({**ctx, "action": f"{variant}: entered {lg}"})
+        ctx = {"date": day, "symbol": sym, "expiry": E, "spot": spot, "F": F, "atm_iv": iv, "tau_sessions": T * 252}
+        if want_p1:
+            w = 1.0 * iv * np.sqrt(T) * F
+            s1 = live_s1(sym, day, iv ** 2 * T)
+            ctx.update(w=w, s1=s1)
+            calls, puts = piv.index[(piv.index >= F + w)], piv.index[(piv.index <= F - w)]
+            legs = {"strangle1sd": [("CE", calls.min()), ("PE", puts.max())] if len(calls) and len(puts) else [],
+                    "straddle_rich": [("CE", K), ("PE", K)] if s1 < 0 else []}
+            for variant, lg in legs.items():
+                if not lg:
+                    notes.append({**ctx, "action": f"{variant}: skipped ({'not rich' if variant == 'straddle_rich' else 'no strikes'})"}); continue
+                rows += [leg(variant, sym, day, E, k, opt, -lot, float(piv.loc[k, opt])) for opt, k in lg]
+                notes.append({**ctx, "action": f"{variant}: entered {lg}"})
+        if want_p1b:  # today is the SENSEX expiry: buy next weekly ATM straddle, exit 2 sessions later (n=5 -> n=3)
+            exit_d = next_session(next_session(day))
+            rows += [leg("weekend_long", sym, day, E, K, opt, lot, float(piv.loc[K, opt]), exit_d) for opt in ("CE", "PE")]
+            notes.append({**ctx, "action": f"weekend_long: entered K={K}, exit {exit_d}"})
     PAPER.mkdir(parents=True, exist_ok=True)
+    close_early(day, opts)
     if rows:
         old = pd.read_csv(LEDGER) if LEDGER.exists() else pd.DataFrame()
         pd.concat([old, pd.DataFrame(rows)], ignore_index=True).to_csv(LEDGER, index=False)
@@ -98,7 +139,8 @@ def settle(day):
     if not LEDGER.exists():
         return
     L = pd.read_csv(LEDGER, parse_dates=["entry_date", "expiry"])
-    for i, r in L[(L.status == "open") & (L.expiry.dt.date <= day)].iterrows():
+    held = L.exit_date.isna() if "exit_date" in L else pd.Series(True, index=L.index)  # early-exit positions close in enter()
+    for i, r in L[(L.status == "open") & held & (L.expiry.dt.date <= day)].iterrows():
         d = upstox.candles(UNDER[r.symbol][0], "days", 1, r.expiry.date(), r.expiry.date())
         if d.empty:
             continue  # official close not published yet
@@ -131,8 +173,9 @@ if __name__ == "__main__":
     args = [a for a in sys.argv[1:] if a != "--dry"]
     if "--dry" in sys.argv:  # shakedown runs: separate ledger, ignore START, never counted in the test
         PAPER = lib.ROOT / "runs/paper_dry"
-        LEDGER, DECISIONS, START = PAPER / "ledger.csv", PAPER / "decisions.csv", pd.Timestamp("2000-01-01")
+        LEDGER, DECISIONS = PAPER / "ledger.csv", PAPER / "decisions.csv"
+        START = P1B_START = pd.Timestamp("2000-01-01")
     cmd = args[0]
     day = dt.date.fromisoformat(args[1]) if len(args) > 1 else dt.date.today()
-    {"enter": lambda: enter(day) if pd.Timestamp(day) >= START else print("before START"),
+    {"enter": lambda: enter(day),
      "settle": lambda: settle(day), "report": report}[cmd]()
