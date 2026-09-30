@@ -23,13 +23,13 @@ def load(path):
                             "contracts": df.TtlTradgVol, "underlying": df.UndrlygPric})
     else:
         with zipfile.ZipFile(path) as z:
-            df = pd.read_csv(z.open(z.namelist()[0]), encoding="latin1")
+            df = pd.read_csv(z.open(z.namelist()[0]), encoding="utf-8-sig", encoding_errors="replace")  # one file has a BOM
         df.columns = df.columns.str.strip()
         df = df[df["Contract Type"].str.strip().isin(["IO", "IF"])]
         num = lambda c: pd.to_numeric(df[c], errors="coerce")
-        out = pd.DataFrame({"symbol": df.Symbol.str.extract(r"^([A-Z]+)")[0],
+        out = pd.DataFrame({"symbol": df.Symbol.str.extract(r"^(SENSEX50|SENSEX|BANKEX)")[0],  # SENSEX50 is a different index
                             "inst": df["Contract Type"].str.strip().map({"IO": "OPT", "IF": "FUT"}),
-                            "expiry": pd.to_datetime(df.Expiry.str.strip(), format="%d %b %Y"), "strike": num("Strike"),
+                            "expiry": pd.to_datetime(df.Expiry.str.strip(), format="mixed", dayfirst=True), "strike": num("Strike"),
                             "opt": df["Option Type"].str.strip().map({"CALL": "CE", "PUT": "PE"}),
                             "open": num("Open"), "high": num("High"), "low": num("Low"), "close": num("Close"),
                             "settle": num("Close"), "oi": num("Open Interest"), "chg_oi": num("Change in OI"),
