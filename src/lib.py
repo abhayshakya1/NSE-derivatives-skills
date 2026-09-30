@@ -114,9 +114,10 @@ def exercise_stt(intrinsic, qty):
 
 
 def slippage(price, mult=1.0):
-    """Per-unit adverse fill vs mark = 1.5x half the effective spread. Spread ~ 0.043*(p/2.5)^0.63, fit on the NIFTY
-    1-min option tape (Roll estimator, Jul-Sep 2026, V2): Rs 150 option -> 0.43/unit (0.29%). mult=2 for stress."""
-    return mult * np.maximum(TICK / 2, 0.75 * 0.043 * (np.asarray(price, float) / 2.5) ** 0.63)
+    """Per-unit adverse fill vs mark = 1.5x the quoted half-spread. Half-spread ~ 0.0058*(p/2.5)^0.909, fit on 5,544 live
+    NIFTY depth quotes (2026-09-30, C1/F32); previously Roll-based 0.0215*(p/2.5)^0.63 (F6). Rs 150 option -> 0.36/unit.
+    Reflects 2026 liquidity (older years were likely wider). mult=2 for stress."""
+    return mult * np.maximum(TICK / 2, 1.5 * 0.0058 * (np.asarray(price, float) / 2.5) ** 0.909)
 
 
 # ---------- metrics ----------
