@@ -103,7 +103,18 @@ def vix_calm(day):
     return bool(v <= q80), v, q80
 
 
+def listed_today(sym, day, o):
+    """Is today an expiry of sym? The listing may drop contracts on their last day, so also accept a past decision row
+    that recorded today as the upcoming expiry."""
+    if day in set(o.expiry):
+        return True
+    prev = pd.read_csv(DECISIONS) if DECISIONS.exists() else pd.DataFrame(columns=["symbol", "expiry"])
+    return bool(((prev.symbol == sym) & (prev.expiry.astype(str) == str(day))).any())
+
+
 def enter(day):
+    if next_session(day - dt.timedelta(1)) != day:  # exchange holiday (cron runs Mon-Fri): no marks, no entries
+        print(day, "is not a trading session"); return
     rows, notes, opts = [], [], {}
     for sym, (ikey, exch, seg) in UNDER.items():
         inst = instruments(exch)
@@ -112,7 +123,7 @@ def enter(day):
         opts[sym] = o
         E = min(e for e in o.expiry.unique() if e > day)
         want_p1 = pd.Timestamp(day) >= START and next_session(day) == E
-        want_p1b = sym == "SENSEX" and pd.Timestamp(day) >= P1B_START and day in set(o.expiry)
+        want_p1b = sym == "SENSEX" and pd.Timestamp(day) >= P1B_START and listed_today(sym, day, o)
         want_p1e = sym == "SENSEX" and pd.Timestamp(day) >= P1E_START and next_session(next_session(next_session(day))) == E
         if not (want_p1 or want_p1b or want_p1e):
             notes.append({"date": day, "symbol": sym, "expiry": E, "action": "no action today"}); continue
@@ -155,6 +166,29 @@ def enter(day):
     old = pd.read_csv(DECISIONS) if DECISIONS.exists() else pd.DataFrame()
     pd.concat([old, pd.DataFrame(notes)], ignore_index=True).to_csv(DECISIONS, index=False)
     print(pd.DataFrame(notes).to_string())
+    return opts
+
+
+def check(day):
+    """Shakedown of the P1b round trip on today's live marks in runs/paper_check (never counted): enter via the decisions
+    fallback, report with nothing closed, close early at the same mark -> P&L must be exactly minus round-trip costs."""
+    global PAPER, LEDGER, DECISIONS, P1B_START
+    PAPER = lib.ROOT / "runs/paper_check"; LEDGER, DECISIONS = PAPER / "ledger.csv", PAPER / "decisions.csv"
+    P1B_START = pd.Timestamp("2000-01-01")
+    PAPER.mkdir(parents=True, exist_ok=True); LEDGER.unlink(missing_ok=True)
+    pd.DataFrame([{"symbol": "SENSEX", "expiry": str(day)}]).to_csv(DECISIONS, index=False)
+    opts = enter(day)
+    report()
+    L = pd.read_csv(LEDGER)
+    wl = L.variant == "weekend_long"
+    assert wl.sum() == 2 and (L[wl].exit_date == str(next_session(next_session(day)))).all(), L
+    L.loc[wl, "exit_date"] = str(day); L.to_csv(LEDGER, index=False)
+    close_early(day, opts)
+    L = pd.read_csv(LEDGER)[lambda d: d.variant == "weekend_long"]
+    rt = L.fees + L.slip + [float(lib.fees(p, -q)) + float(lib.slippage(p)) * abs(q) for p, q in zip(L.exit_mark, L.qty)]
+    assert (L.status == "closed").all() and np.allclose(L.exit_mark, L.entry_mark) and np.allclose(L.pnl, -rt), L
+    report()
+    print("P1b round trip OK:", L[["expiry", "strike", "opt", "entry_mark", "exit_mark", "pnl"]].round(2).to_dict("records"))
 
 
 def settle(day):
@@ -177,6 +211,8 @@ def report():
     if not LEDGER.exists():
         return
     L = pd.read_csv(LEDGER, parse_dates=["entry_date", "expiry"])
+    if "pnl" not in L:
+        L["pnl"] = np.nan  # nothing closed yet
     c = L[L.status == "closed"]
     trades = c.groupby(["variant", "symbol", "expiry"]).pnl.sum().reset_index()
     lines = [f"# Forward paper test (P1) — updated {dt.datetime.now():%Y-%m-%d %H:%M}",
@@ -203,5 +239,5 @@ if __name__ == "__main__":
         START = P1B_START = P1E_START = pd.Timestamp("2000-01-01")
     cmd = args[0]
     day = dt.date.fromisoformat(args[1]) if len(args) > 1 else dt.date.today()
-    {"enter": lambda: enter(day),
+    {"enter": lambda: enter(day), "check": lambda: check(day),
      "settle": lambda: settle(day), "report": report}[cmd]()
