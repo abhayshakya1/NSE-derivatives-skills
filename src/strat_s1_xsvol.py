@@ -44,8 +44,9 @@ def cycles(opt):
             yield prev2, prev, E, inside[0], inside[1], inside[-1]
 
 
-def select(fut, opt, H):
-    """Straddle legs per cycle: quintiles of s among the top-TOP liquid names whose ATM legs both traded at t0."""
+def select(fut, opt, H, spec=(("long", (4,), 1), ("short", (0,), -1))):
+    """Straddle legs per cycle: spec = (side, quintiles of s, sign) among the top-TOP liquid names whose ATM legs both
+    traded at t0; each side deploys BOOK/2 of premium split equally across its names."""
     picks, info = [], []
     for prev2, prev, E, t0, t1, tx in cycles(opt):
         if t0 not in H.index:
@@ -70,11 +71,11 @@ def select(fut, opt, H):
             continue
         c["q"] = pd.qcut(c.s, 5, labels=False)
         info.append(c.assign(cycle=E))
-        for side, q, sign in (("long", 4, 1), ("short", 0, -1)):
-            g = c[c.q == q]
+        for side, qs, sign in spec:
+            g = c[c.q.isin(qs)]
             for sym, r in g.iterrows():
                 qty = sign * BOOK / 2 / len(g) / (r.ce + r.pe)
-                picks += [dict(side=side, symbol=sym, expiry=E, strike=r.strike, opt=o_, qty=qty, t0=t0, t1=t1, tx=tx)
+                picks += [dict(side=side, symbol=sym, expiry=E, strike=r.strike, opt=o_, qty=qty, F=r.F, t0=t0, t1=t1, tx=tx)
                           for o_ in ("CE", "PE")]
     P = pd.DataFrame(picks)
     assert (P.expiry < lib.HOLDOUT).all()

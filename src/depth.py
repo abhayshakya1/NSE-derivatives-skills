@@ -48,6 +48,8 @@ def run():
         print(today, "is not a trading session"); return
     OUT.mkdir(parents=True, exist_ok=True)
     f = OUT / f"{dt.date.today():%Y%m%d}.parquet"
+    if f.exists():  # an earlier cron attempt today is (or was) sampling; retries exist for a late morning token
+        print(f.name, "already being sampled"); return
     u = universe()
     print("universe", len(u), u.groupby(["symbol", "expiry"]).size().to_dict(), flush=True)
     while dt.datetime.now().time() <= dt.time(15, 25):

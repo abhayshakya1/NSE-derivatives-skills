@@ -9,6 +9,6 @@ case "$1" in
           && $P collect.py index && $P build_minute.py && $P fetch_bse.py "$(date -d '-10 days' +%F)" && $P build_bse.py \
           && $P build_surface.py; $P paper.py settle && $P paper.py report; } > "$LOG" 2>&1 ;;
   paper-enter) $P paper.py enter > "$LOG" 2>&1 ;;
-  depth) $P depth.py run > "$LOG" 2>&1 ;;   # needs a same-day token; exits on the first 401 otherwise
+  depth) $P depth.py run >> "$LOG" 2>&1 ;;  # needs a same-day token (401 otherwise); retried at 09:45 and 10:15
 esac
 echo "exit=$? $(date)" >> "$LOG"
