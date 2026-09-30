@@ -93,6 +93,14 @@ def close_early(day, opts):
     L.to_csv(LEDGER, index=False)
 
 
+def vix_calm(day):
+    """P1d flag: live India VIX (15:28) <= 80th percentile of the prior 250 official closes (H4k, F38)."""
+    closes = upstox.candles(VIX_KEY, "days", 1, day - dt.timedelta(1), day - dt.timedelta(400)).close
+    q80 = float(closes.tail(250).quantile(0.8))
+    v = mark(VIX_KEY, day)
+    return bool(v <= q80), v, q80
+
+
 def enter(day):
     rows, notes, opts = [], [], {}
     for sym, (ikey, exch, seg) in UNDER.items():
@@ -112,14 +120,15 @@ def enter(day):
         if want_p1:
             w = 1.0 * iv * np.sqrt(T) * F
             s1 = live_s1(sym, day, iv ** 2 * T)
-            ctx.update(w=w, s1=s1)
+            calm, v, q80 = vix_calm(day)
+            ctx.update(w=w, s1=s1, vix=v, vix_q80=q80, vix_calm=calm)
             calls, puts = piv.index[(piv.index >= F + w)], piv.index[(piv.index <= F - w)]
             legs = {"strangle1sd": [("CE", calls.min()), ("PE", puts.max())] if len(calls) and len(puts) else [],
                     "straddle_rich": [("CE", K), ("PE", K)] if s1 < 0 else []}
             for variant, lg in legs.items():
                 if not lg:
                     notes.append({**ctx, "action": f"{variant}: skipped ({'not rich' if variant == 'straddle_rich' else 'no strikes'})"}); continue
-                rows += [leg(variant, sym, day, E, k, opt, -lot, float(piv.loc[k, opt])) for opt, k in lg]
+                rows += [{**leg(variant, sym, day, E, k, opt, -lot, float(piv.loc[k, opt])), "vix_calm": calm} for opt, k in lg]
                 notes.append({**ctx, "action": f"{variant}: entered {lg}"})
         if want_p1b:  # today is the SENSEX expiry: buy next weekly ATM straddle, exit 2 sessions later (n=5 -> n=3)
             exit_d = next_session(next_session(day))
@@ -159,7 +168,11 @@ def report():
     trades = c.groupby(["variant", "symbol", "expiry"]).pnl.sum().reset_index()
     lines = [f"# Forward paper test (P1) — updated {dt.datetime.now():%Y-%m-%d %H:%M}",
              "Pre-registered: evaluate after 26 weeks; pass if pooled mean net P&L > 0 with t > 1.5. Paper only.", ""]
-    for key, g in list(trades.groupby("variant")) + [("POOLED", trades)]:
+    if "vix_calm" in c:  # P1d: calm-VIX subset of the strangle1sd trades (pre-registered, F38)
+        calm = c[c.vix_calm.astype(str) == "True"].groupby(["variant", "symbol", "expiry"]).pnl.sum().reset_index()
+        calm = calm[calm.variant == "strangle1sd"].assign(variant="P1d_strangle1sd_calmVIX")
+        trades = pd.concat([trades, calm], ignore_index=True)
+    for key, g in list(trades.groupby("variant")) + [("POOLED (P1 variants)", trades[~trades.variant.str.startswith("P1d")])]:
         n, m, sd = len(g), g.pnl.mean(), g.pnl.std()
         t = m / sd * np.sqrt(n) if n > 1 and sd > 0 else np.nan
         lines.append(f"- **{key}**: {n} trades, total ₹{g.pnl.sum():,.0f}, mean ₹{m:,.0f}, t {t:.2f}, hit {np.mean(g.pnl > 0):.0%}")
