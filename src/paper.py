@@ -5,7 +5,9 @@
 Variants: strangle1sd = short CE/PE at F +- 1.0 session-sigma; straddle_rich = short ATM straddle iff s1 < 0 (frozen HAR)
 (P1, from 2026-10-05); weekend_long = on each SENSEX expiry day buy the next weekly ATM straddle, sell 2 sessions later
 at the 15:28 mark (P1b, from 2026-10-01); sensex_n3_strangle = short 1-sigma strangle on the SENSEX session 3 before
-expiry, held to settlement, VIX state logged (P1e, from 2026-10-05).
+expiry, held to settlement, VIX state logged (P1e, from 2026-10-05); stock_short_rich = on the first session after
+each NSE monthly stock expiry, short 1-lot ATM straddles on the IV-rich quintile of log(HV/IV) among the top-50 liquid
+stocks, closed at 15:28 on the session before the next expiry (P1f, from the 30-Sep-2026 cycle).
 PAPER ONLY: market data via the read-only upstox client; nothing here can place an order."""
 import sys, gzip, json, datetime as dt
 import numpy as np, pandas as pd, requests
@@ -19,6 +21,8 @@ CAPITAL = 5e5
 START = pd.Timestamp("2026-10-05")  # first E-1 of the pre-registered P1 test
 P1B_START = pd.Timestamp("2026-10-01")  # first SENSEX expiry day of the P1b weekend-long test
 P1E_START = pd.Timestamp("2026-10-05")  # first SENSEX n=3 Monday of the P1e test (expiry 2026-10-08)
+P1F_START = pd.Timestamp("2026-09-30")  # first P1f cycle (owner, 1-Oct): entered at 30-Sep 15:28 marks before the open
+STOCK_SLIP = 0.015  # P1f slippage: 1.5% of premium per leg per side (registered S1/S2 base)
 
 
 def instruments(exch):
@@ -26,16 +30,17 @@ def instruments(exch):
     return pd.DataFrame(json.loads(gzip.decompress(r.content)))
 
 
-def next_session(day):
+def next_session(day, step=1):
     hol = {h["date"] for h in upstox.get("/v2/market/holidays") if h.get("holiday_type") == "TRADING_HOLIDAY"}
-    d = day + dt.timedelta(1)
+    d = day + dt.timedelta(step)
     while d.weekday() >= 5 or str(d) in hol:
-        d += dt.timedelta(1)
+        d += dt.timedelta(step)
     return d
 
 
 def mark(key, day):
-    c = upstox.intraday(key)
+    """Last 1-min close at or before 15:28 of `day` (intraday feed today; historical candles for a past day)."""
+    c = upstox.intraday(key) if day >= dt.date.today() else upstox.candles(key, "minutes", 1, day, day)
     c = c[(c.ts.dt.date == day) & (c.ts.dt.time <= MARK)]
     return float(c.close.iloc[-1]) if len(c) else np.nan
 
@@ -69,14 +74,19 @@ def chain(o, E, spot, day):
     return piv, T, F, K, iv
 
 
-def leg(variant, sym, day, E, k, opt, qty, px, exit_date=None):
+def slip(px, rate=None):
+    """Per-unit slippage: the index model, or max(tick/2, rate * premium) for legs carrying a slip_rate (P1f)."""
+    return float(lib.slippage(px)) if rate is None or not np.isfinite(rate) else max(lib.TICK / 2, rate * px)
+
+
+def leg(variant, sym, day, E, k, opt, qty, px, exit_date=None, slip_rate=None):
     return {"variant": variant, "symbol": sym, "entry_date": day, "expiry": E, "strike": k, "opt": opt, "qty": qty,
-            "entry_mark": px, "slip": float(lib.slippage(px)) * abs(qty), "fees": float(lib.fees(px, qty)), "status": "open",
-            "exit_date": exit_date}
+            "entry_mark": px, "slip": slip(px, slip_rate) * abs(qty), "fees": float(lib.fees(px, qty)), "status": "open",
+            "exit_date": exit_date, "slip_rate": slip_rate}
 
 
-def close_early(day, opts):
-    """Close paper positions whose exit_date is today at the 15:28 mark (P1b)."""
+def close_early(day, allo):
+    """Close paper positions whose exit_date is today at the 15:28 mark (P1b, P1f). allo = listed NSE/BSE options."""
     if not LEDGER.exists():
         return
     L = pd.read_csv(LEDGER)
@@ -84,12 +94,12 @@ def close_early(day, opts):
         return
     due = L[(L.status == "open") & (L.exit_date.astype(str) == str(day))]
     for i, r in due.iterrows():
-        o = opts[r.symbol]
+        o = allo[allo.underlying_symbol == r.symbol]
         key = o[(o.expiry.astype(str) == str(r.expiry)[:10]) & (o.strike_price == r.strike) & (o.instrument_type == r.opt)].instrument_key
         px = mark(key.iloc[0], day) if len(key) else np.nan
         if not np.isfinite(px):
             continue  # no mark: stays open, flagged in the report
-        cost = float(lib.fees(px, -r.qty)) + float(lib.slippage(px)) * abs(r.qty)
+        cost = float(lib.fees(px, -r.qty)) + slip(px, r.get("slip_rate", np.nan)) * abs(r.qty)
         L.loc[i, ["status", "exit_mark"]] = ["closed", px]
         L.loc[i, "pnl"] = r.qty * (px - r.entry_mark) - r.fees - r.slip - cost
     L.to_csv(LEDGER, index=False)
@@ -115,12 +125,13 @@ def listed_today(sym, day, o):
 def enter(day):
     if next_session(day - dt.timedelta(1)) != day:  # exchange holiday (cron runs Mon-Fri): no marks, no entries
         print(day, "is not a trading session"); return
-    rows, notes, opts = [], [], {}
+    rows, notes = [], []
+    inst = {exch: instruments(exch) for exch in ("NSE", "BSE")}
+    allo = pd.concat([i[i.segment.isin(["NSE_FO", "BSE_FO"]) & i.instrument_type.isin(["CE", "PE"])] for i in inst.values()],
+                     ignore_index=True)
+    allo["expiry"] = pd.to_datetime(allo.expiry, unit="ms").dt.date
     for sym, (ikey, exch, seg) in UNDER.items():
-        inst = instruments(exch)
-        o = inst[(inst.segment == seg) & (inst.underlying_symbol == sym) & inst.instrument_type.isin(["CE", "PE"])].copy()
-        o["expiry"] = pd.to_datetime(o.expiry, unit="ms").dt.date
-        opts[sym] = o
+        o = allo[(allo.segment == seg) & (allo.underlying_symbol == sym)]
         E = min(e for e in o.expiry.unique() if e > day)
         want_p1 = pd.Timestamp(day) >= START and next_session(day) == E
         want_p1b = sym == "SENSEX" and pd.Timestamp(day) >= P1B_START and listed_today(sym, day, o)
@@ -158,37 +169,109 @@ def enter(day):
             exit_d = next_session(next_session(day))
             rows += [leg("weekend_long", sym, day, E, K, opt, lot, float(piv.loc[K, opt]), exit_d) for opt in ("CE", "PE")]
             notes.append({**ctx, "action": f"weekend_long: entered K={K}, exit {exit_d}"})
+    f_rows, f_notes = enter_p1f(day, inst["NSE"])
+    rows += f_rows; notes += f_notes
     PAPER.mkdir(parents=True, exist_ok=True)
-    close_early(day, opts)
+    close_early(day, allo)
+    append(rows, notes)
+    return allo
+
+
+def append(rows, notes):
     if rows:
         old = pd.read_csv(LEDGER) if LEDGER.exists() else pd.DataFrame()
         pd.concat([old, pd.DataFrame(rows)], ignore_index=True).to_csv(LEDGER, index=False)
     old = pd.read_csv(DECISIONS) if DECISIONS.exists() else pd.DataFrame()
     pd.concat([old, pd.DataFrame(notes)], ignore_index=True).to_csv(DECISIONS, index=False)
     print(pd.DataFrame(notes).to_string())
-    return opts
+
+
+def enter_p1f_late(day):
+    """One-off delayed P1f entry for a past session (cycle 1 = 30 Sep, approved by the owner): exits 1 (retry) until
+    Upstox publishes that day's 1-min history; refuses from 09:00 IST (pre-open) of the following session."""
+    now = dt.datetime.now()
+    if now.date() > next_session(day) or (now.date() == next_session(day) and now.time() >= dt.time(9, 0)):
+        print("too late: the next session's pre-open has started"); sys.exit(0)
+    if np.isnan(mark(UNDER["NIFTY"][0], day)):
+        print(now, "1-min history for", day, "not published yet"); sys.exit(1)
+    PAPER.mkdir(parents=True, exist_ok=True)
+    append(*enter_p1f(day, instruments("NSE")))
+
+
+def enter_p1f(day, nse):
+    """P1f (registered it42): on the first session after an NSE monthly stock expiry, short 1-lot ATM straddles on the
+    IV-rich quintile of s = log(HV/IV) among the top-50 liquid stocks (S2); exit at 15:28 on the session before E1."""
+    import strat_s1_xsvol as s1
+    if LEDGER.exists() and ((pd.read_csv(LEDGER).variant == "stock_short_rich")
+                            & (pd.read_csv(LEDGER).entry_date.astype(str) == str(day))).any():
+        return [], []  # already entered (a retry)
+    fut, opt = s1.load(cut=None)
+    fut, opt = fut[fut.date < pd.Timestamp(day)], opt[opt.date < pd.Timestamp(day)]  # only what was known at entry
+    E0 = fut.date.max()  # last bhavcopy session before the entry day
+    exps = sorted(opt.expiry.unique())
+    if pd.Timestamp(day) < P1F_START or E0 not in set(exps) or next_session(E0.date()) != day:
+        return [], []
+    prev = max(e for e in exps if e < E0)
+    liq = opt[(opt.date > prev) & (opt.date <= E0)].groupby("symbol").contracts.sum().nlargest(s1.TOP).index
+    o = nse[(nse.segment == "NSE_FO") & nse.underlying_symbol.isin(liq)].copy()
+    o["expiry"] = pd.to_datetime(o.expiry, unit="ms").dt.date
+    E1 = min(e for e in o.expiry.unique() if e > day)
+    o = o[o.expiry == E1]
+    got = []
+    for sym, g in o.groupby("underlying_symbol"):
+        fk, op = g[g.instrument_type == "FUT"], g[g.instrument_type.isin(["CE", "PE"])]
+        F = mark(fk.instrument_key.iloc[0], day) if len(fk) else np.nan
+        if not np.isfinite(F) or op.empty:
+            continue
+        K = min(op.strike_price.unique(), key=lambda k: abs(k - F))
+        atm = op[op.strike_price == K].set_index("instrument_type")
+        if not {"CE", "PE"} <= set(atm.index):
+            continue
+        got.append(dict(symbol=sym, F=F, K=K, lot=float(atm.lot_size["CE"]),
+                        ce=mark(atm.instrument_key["CE"], day), pe=mark(atm.instrument_key["PE"], day)))
+    c = pd.DataFrame(got).dropna().set_index("symbol")
+    T = float(lib.tau(pd.Timestamp.combine(day, MARK), pd.Timestamp(E1))[0])
+    c["iv"] = (lib.implied_vol(c.ce, c.F, c.K, T, True) + lib.implied_vol(c.pe, c.F, c.K, T, False)) / 2
+    today = pd.DataFrame({"date": pd.Timestamp(day), "symbol": c.index, "expiry": pd.Timestamp(E1), "close": c.F.to_numpy()})
+    H = s1.hv(pd.concat([fut[["date", "symbol", "expiry", "close"]], today], ignore_index=True))
+    c["hv"] = H.loc[pd.Timestamp(day)].reindex(c.index).to_numpy()
+    c["s"] = np.log(c.hv / c.iv)
+    c = c.dropna(subset=["s"])
+    ctx = {"date": day, "symbol": "STOCKS", "expiry": E1, "eligible": len(c)}
+    if len(c) < s1.MIN_NAMES:
+        return [], [{**ctx, "action": "stock_short_rich: skipped (too few eligible names)"}]
+    pick = c[pd.qcut(c.s, 5, labels=False) == 0]
+    exit_d = next_session(E1, -1)
+    rows = [{**leg("stock_short_rich", sym, day, E1, r.K, o_, -r.lot, float(px), exit_d, STOCK_SLIP),
+             "s": r.s, "iv": r.iv, "hv": r.hv, "F": r.F}
+            for sym, r in pick.iterrows() for o_, px in (("CE", r.ce), ("PE", r.pe))]
+    prem, margin = float((pick.lot * (pick.ce + pick.pe)).sum()), 0.25 * float((pick.lot * pick.F).sum())
+    return rows, [{**ctx, "action": f"stock_short_rich: short {len(pick)} straddles {sorted(pick.index)}, exit {exit_d}, "
+                                    f"premium ₹{prem:,.0f}, margin est ₹{margin:,.0f}"}]
 
 
 def check(day):
-    """Shakedown of the P1b round trip on today's live marks in runs/paper_check (never counted): enter via the decisions
-    fallback, report with nothing closed, close early at the same mark -> P&L must be exactly minus round-trip costs."""
+    """Shakedown of the early-exit round trips on `day`'s marks in runs/paper_check (never counted): P1b always (entered
+    via the decisions fallback), P1f too when `day` starts a stock cycle. Report with nothing closed, then close every
+    early-exit leg at the same marks -> P&L must be exactly minus round-trip costs."""
     global PAPER, LEDGER, DECISIONS, P1B_START
     PAPER = lib.ROOT / "runs/paper_check"; LEDGER, DECISIONS = PAPER / "ledger.csv", PAPER / "decisions.csv"
     P1B_START = pd.Timestamp("2000-01-01")
     PAPER.mkdir(parents=True, exist_ok=True); LEDGER.unlink(missing_ok=True)
     pd.DataFrame([{"symbol": "SENSEX", "expiry": str(day)}]).to_csv(DECISIONS, index=False)
-    opts = enter(day)
+    allo = enter(day)
     report()
     L = pd.read_csv(LEDGER)
     wl = L.variant == "weekend_long"
     assert wl.sum() == 2 and (L[wl].exit_date == str(next_session(next_session(day)))).all(), L
-    L.loc[wl, "exit_date"] = str(day); L.to_csv(LEDGER, index=False)
-    close_early(day, opts)
-    L = pd.read_csv(LEDGER)[lambda d: d.variant == "weekend_long"]
-    rt = L.fees + L.slip + [float(lib.fees(p, -q)) + float(lib.slippage(p)) * abs(q) for p, q in zip(L.exit_mark, L.qty)]
+    early = L.exit_date.notna()
+    L.loc[early, "exit_date"] = str(day); L.to_csv(LEDGER, index=False)
+    close_early(day, allo)
+    L = pd.read_csv(LEDGER)[lambda d: d.exit_date.notna()]
+    rt = L.fees + L.slip + [float(lib.fees(p, -q)) + slip(p, r) * abs(q) for p, q, r in zip(L.exit_mark, L.qty, L.slip_rate)]
     assert (L.status == "closed").all() and np.allclose(L.exit_mark, L.entry_mark) and np.allclose(L.pnl, -rt), L
     report()
-    print("P1b round trip OK:", L[["expiry", "strike", "opt", "entry_mark", "exit_mark", "pnl"]].round(2).to_dict("records"))
+    print("round trips OK:", L.groupby("variant").pnl.agg(["size", "sum"]).round(0).to_dict("index"))
 
 
 def settle(day):
@@ -236,8 +319,12 @@ if __name__ == "__main__":
     if "--dry" in sys.argv:  # shakedown runs: separate ledger, ignore START, never counted in the test
         PAPER = lib.ROOT / "runs/paper_dry"
         LEDGER, DECISIONS = PAPER / "ledger.csv", PAPER / "decisions.csv"
-        START = P1B_START = P1E_START = pd.Timestamp("2000-01-01")
+        START = P1B_START = P1E_START = P1F_START = pd.Timestamp("2000-01-01")
     cmd = args[0]
     day = dt.date.fromisoformat(args[1]) if len(args) > 1 else dt.date.today()
-    {"enter": lambda: enter(day), "check": lambda: check(day),
-     "settle": lambda: settle(day), "report": report}[cmd]()
+    import fcntl
+    PAPER.mkdir(parents=True, exist_ok=True)
+    with open(PAPER / ".lock", "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)  # one paper.py per ledger at a time: cron jobs can overlap (eod settle vs entries)
+        {"enter": lambda: enter(day), "check": lambda: check(day), "enter-p1f-late": lambda: enter_p1f_late(day),
+         "settle": lambda: settle(day), "report": report}[cmd]()

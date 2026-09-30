@@ -12,14 +12,18 @@ TOP, MIN_NAMES = 50, 25
 KEY = ["symbol", "expiry", "strike", "opt"]
 
 
-def load():
+def load(cut=lib.HOLDOUT):
+    """Stock futures (close > 0) and options. cut=None is for the live paper trader only; research stays pre-holdout."""
     d = pd.read_parquet(lib.ROOT / "data/processed/fo_stock.parquet")
     # a holiday can move an expiry after listing (Jun 2023: 29th -> 28th), so one contract month carries two expiry
-    # labels; relabel every row with the month's real expiry = the one that is also a trading session
+    # labels; relabel every row with the month's real expiry = the one that is also a trading session (months whose
+    # expiry is still ahead keep their label)
     ses = set(d.date.unique())
     real = pd.Series(sorted(e for e in d.expiry.unique() if e in ses))
-    d["expiry"] = d.expiry.dt.to_period("M").map(dict(zip(real.dt.to_period("M"), real)))
-    d = d[(d.date < lib.HOLDOUT) & (d.expiry < lib.HOLDOUT)]
+    canon = pd.to_datetime(d.expiry.dt.to_period("M").map(dict(zip(real.dt.to_period("M"), real))))
+    d["expiry"] = canon.fillna(d.expiry)
+    if cut is not None:
+        d = d[(d.date < cut) & (d.expiry < cut)]
     return d[(d.inst == "FUT") & (d.close > 0)], d[d.inst == "OPT"]
 
 
