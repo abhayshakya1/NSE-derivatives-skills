@@ -1,5 +1,6 @@
-"""NSE F&O bhavcopies (old + UDiFF formats) -> data/processed/fo_index.parquet
-Keeps index futures & options only. One row per (date, symbol, expiry, strike, type)."""
+"""NSE F&O bhavcopies (old + UDiFF formats) -> data/processed/fo_index.parquet (index futures & options), or with `stock`
+-> fo_stock.parquet (stock futures + every listed option strike of the two nearest expiries, so big moves keep marks).
+One row per (date, symbol, expiry, strike, type)."""
 import pathlib, zipfile, pandas as pd
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -7,18 +8,18 @@ RAW = ROOT / "data/raw/nse_fo"
 COLS = ["date", "symbol", "inst", "expiry", "strike", "opt", "open", "high", "low", "close", "settle", "oi", "chg_oi", "contracts", "underlying"]
 
 
-def load(path):
+def load(path, stock=False):
     with zipfile.ZipFile(path) as z:
         df = pd.read_csv(z.open(z.namelist()[0]))
     df.columns = df.columns.str.strip()
     if "TckrSymb" in df:  # UDiFF, from 2024-07-08
-        df = df[df.FinInstrmTp.isin(["IDO", "IDF"])]
-        out = pd.DataFrame({"date": df.TradDt, "symbol": df.TckrSymb, "inst": df.FinInstrmTp.map({"IDO": "OPT", "IDF": "FUT"}),
+        df = df[df.FinInstrmTp.isin(["STO", "STF"] if stock else ["IDO", "IDF"])]
+        out = pd.DataFrame({"date": df.TradDt, "symbol": df.TckrSymb, "inst": df.FinInstrmTp.str[2].map({"O": "OPT", "F": "FUT"}),
                             "expiry": df.XpryDt, "strike": df.StrkPric, "opt": df.OptnTp, "open": df.OpnPric,
                             "high": df.HghPric, "low": df.LwPric, "close": df.ClsPric, "settle": df.SttlmPric,
                             "oi": df.OpnIntrst, "chg_oi": df.ChngInOpnIntrst, "contracts": df.TtlTradgVol, "underlying": df.UndrlygPric})
     else:
-        df = df[df.INSTRUMENT.isin(["OPTIDX", "FUTIDX"])]
+        df = df[df.INSTRUMENT.isin(["OPTSTK", "FUTSTK"] if stock else ["OPTIDX", "FUTIDX"])]
         out = pd.DataFrame({"date": df.TIMESTAMP, "symbol": df.SYMBOL, "inst": df.INSTRUMENT.str[:3],
                             "expiry": df.EXPIRY_DT, "strike": df.STRIKE_PR, "opt": df.OPTION_TYP, "open": df.OPEN,
                             "high": df.HIGH, "low": df.LOW, "close": df.CLOSE, "settle": df.SETTLE_PR,
@@ -27,6 +28,12 @@ def load(path):
     out["expiry"] = pd.to_datetime(out.expiry, format="mixed")
     out.loc[out.inst == "FUT", ["strike", "opt"]] = [0.0, "FUT"]
     return out[COLS]
+
+
+def load_stock(path):
+    d = load(path, stock=True)
+    o = d[d.inst == "OPT"]
+    return pd.concat([d[d.inst == "FUT"], o[o.groupby("symbol").expiry.rank(method="dense") <= 2]], ignore_index=True)
 
 
 INDEX_SYMBOL = {"nifty 50": "NIFTY", "nifty bank": "BANKNIFTY", "nifty financial services": "FINNIFTY",
@@ -68,6 +75,14 @@ if __name__ == "__main__":
     import sys
     if sys.argv[1:] == ["idx"]:
         build_index_daily(); build_participant(); sys.exit()
+    if sys.argv[1:] == ["stock"]:
+        from multiprocessing import Pool
+        with Pool(16) as pool:
+            df = pd.concat(pool.map(load_stock, sorted(RAW.glob("*.csv.zip"))), ignore_index=True)
+        df.to_parquet(ROOT / "data/processed/fo_stock.parquet")
+        print(len(df), "rows", df.date.min().date(), "->", df.date.max().date(), df.symbol.nunique(), "symbols")
+        print(df.groupby("inst").size().to_dict(), "| traded share of option rows:", round(float((df[df.inst == "OPT"].contracts > 0).mean()), 3))
+        sys.exit()
     files = sorted(RAW.glob("*.csv.zip"))
     df = pd.concat(map(load, files), ignore_index=True)
     stem_dates = pd.to_datetime([f.name[:8] for f in files])
