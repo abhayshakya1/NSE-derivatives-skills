@@ -4,7 +4,8 @@
   python paper.py report   # scoreboard -> runs/paper/report.md
 Variants: strangle1sd = short CE/PE at F +- 1.0 session-sigma; straddle_rich = short ATM straddle iff s1 < 0 (frozen HAR)
 (P1, from 2026-10-05); weekend_long = on each SENSEX expiry day buy the next weekly ATM straddle, sell 2 sessions later
-at the 15:28 mark (P1b, from 2026-10-01).
+at the 15:28 mark (P1b, from 2026-10-01); sensex_n3_strangle = short 1-sigma strangle on the SENSEX session 3 before
+expiry, held to settlement, VIX state logged (P1e, from 2026-10-05).
 PAPER ONLY: market data via the read-only upstox client; nothing here can place an order."""
 import sys, gzip, json, datetime as dt
 import numpy as np, pandas as pd, requests
@@ -17,6 +18,7 @@ VIX_KEY, MARK = "NSE_INDEX|India VIX", dt.time(15, 28)
 CAPITAL = 5e5
 START = pd.Timestamp("2026-10-05")  # first E-1 of the pre-registered P1 test
 P1B_START = pd.Timestamp("2026-10-01")  # first SENSEX expiry day of the P1b weekend-long test
+P1E_START = pd.Timestamp("2026-10-05")  # first SENSEX n=3 Monday of the P1e test (expiry 2026-10-08)
 
 
 def instruments(exch):
@@ -111,7 +113,8 @@ def enter(day):
         E = min(e for e in o.expiry.unique() if e > day)
         want_p1 = pd.Timestamp(day) >= START and next_session(day) == E
         want_p1b = sym == "SENSEX" and pd.Timestamp(day) >= P1B_START and day in set(o.expiry)
-        if not (want_p1 or want_p1b):
+        want_p1e = sym == "SENSEX" and pd.Timestamp(day) >= P1E_START and next_session(next_session(next_session(day))) == E
+        if not (want_p1 or want_p1b or want_p1e):
             notes.append({"date": day, "symbol": sym, "expiry": E, "action": "no action today"}); continue
         spot = mark(ikey, day)
         piv, T, F, K, iv = chain(o, E, spot, day)
@@ -130,6 +133,16 @@ def enter(day):
                     notes.append({**ctx, "action": f"{variant}: skipped ({'not rich' if variant == 'straddle_rich' else 'no strikes'})"}); continue
                 rows += [{**leg(variant, sym, day, E, k, opt, -lot, float(piv.loc[k, opt])), "vix_calm": calm} for opt, k in lg]
                 notes.append({**ctx, "action": f"{variant}: entered {lg}"})
+        if want_p1e:  # SENSEX n=3 (Mon for Thu expiry): short 1-sigma strangle to settlement; VIX state recorded (F39/it34)
+            w3 = 1.0 * iv * np.sqrt(T) * F
+            calm3, v3, q3 = vix_calm(day)
+            calls, puts = piv.index[(piv.index >= F + w3)], piv.index[(piv.index <= F - w3)]
+            if len(calls) and len(puts):
+                lg = [("CE", calls.min()), ("PE", puts.max())]
+                rows += [{**leg("sensex_n3_strangle", sym, day, E, k, opt, -lot, float(piv.loc[k, opt])), "vix_calm": calm3} for opt, k in lg]
+                notes.append({**ctx, "vix": v3, "vix_q80": q3, "vix_calm": calm3, "action": f"sensex_n3_strangle: entered {lg}"})
+            else:
+                notes.append({**ctx, "action": "sensex_n3_strangle: skipped (no strikes)"})
         if want_p1b:  # today is the SENSEX expiry: buy next weekly ATM straddle, exit 2 sessions later (n=5 -> n=3)
             exit_d = next_session(next_session(day))
             rows += [leg("weekend_long", sym, day, E, K, opt, lot, float(piv.loc[K, opt]), exit_d) for opt in ("CE", "PE")]
@@ -168,11 +181,11 @@ def report():
     trades = c.groupby(["variant", "symbol", "expiry"]).pnl.sum().reset_index()
     lines = [f"# Forward paper test (P1) — updated {dt.datetime.now():%Y-%m-%d %H:%M}",
              "Pre-registered: evaluate after 26 weeks; pass if pooled mean net P&L > 0 with t > 1.5. Paper only.", ""]
-    if "vix_calm" in c:  # P1d: calm-VIX subset of the strangle1sd trades (pre-registered, F38)
+    if "vix_calm" in c:  # calm-VIX subsets (P1d for strangle1sd; P1e-calm for sensex_n3_strangle), pre-registered
         calm = c[c.vix_calm.astype(str) == "True"].groupby(["variant", "symbol", "expiry"]).pnl.sum().reset_index()
-        calm = calm[calm.variant == "strangle1sd"].assign(variant="P1d_strangle1sd_calmVIX")
-        trades = pd.concat([trades, calm], ignore_index=True)
-    for key, g in list(trades.groupby("variant")) + [("POOLED (P1 variants)", trades[~trades.variant.str.startswith("P1d")])]:
+        calm = calm[calm.variant.isin(["strangle1sd", "sensex_n3_strangle"])]
+        trades = pd.concat([trades, calm.assign(variant="calmVIX_" + calm.variant)], ignore_index=True)
+    for key, g in list(trades.groupby("variant")) + [("POOLED (P1 variants)", trades[trades.variant.isin(["strangle1sd", "straddle_rich"])])]:
         n, m, sd = len(g), g.pnl.mean(), g.pnl.std()
         t = m / sd * np.sqrt(n) if n > 1 and sd > 0 else np.nan
         lines.append(f"- **{key}**: {n} trades, total ₹{g.pnl.sum():,.0f}, mean ₹{m:,.0f}, t {t:.2f}, hit {np.mean(g.pnl > 0):.0%}")
@@ -187,7 +200,7 @@ if __name__ == "__main__":
     if "--dry" in sys.argv:  # shakedown runs: separate ledger, ignore START, never counted in the test
         PAPER = lib.ROOT / "runs/paper_dry"
         LEDGER, DECISIONS = PAPER / "ledger.csv", PAPER / "decisions.csv"
-        START = P1B_START = pd.Timestamp("2000-01-01")
+        START = P1B_START = P1E_START = pd.Timestamp("2000-01-01")
     cmd = args[0]
     day = dt.date.fromisoformat(args[1]) if len(args) > 1 else dt.date.today()
     {"enter": lambda: enter(day),
