@@ -51,7 +51,7 @@ def main(start, end):
                 print("FAILED", d, flush=True)
             elif r.status_code == 200 and r.content[:2] == b"PK":
                 f.write_bytes(r.content); print("ok", d, len(r.content), flush=True)
-            elif r.status_code == 404:
+            elif r.status_code == 404 and (dt.date.today() - d).days >= 3:  # a fresh 404 may be a late upload: retry
                 with holidays.open("a") as h: h.write(f"{d}\n")
             else:
                 print("status", r.status_code, d, flush=True)

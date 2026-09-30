@@ -43,6 +43,9 @@ def snapshot(u):
 
 
 def run():
+    today = dt.date.today()
+    if paper.next_session(today - dt.timedelta(1)) != today:  # exchange holiday: quotes would be stale
+        print(today, "is not a trading session"); return
     OUT.mkdir(parents=True, exist_ok=True)
     f = OUT / f"{dt.date.today():%Y%m%d}.parquet"
     u = universe()
