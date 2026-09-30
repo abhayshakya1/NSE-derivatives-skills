@@ -6,10 +6,12 @@ Forward = median of K + (C-P)e^{rT} over the 3 traded strikes with the smallest 
 import numpy as np, pandas as pd
 from lib import ROOT, R, TICK, implied_vol, greeks, tau
 
-SYMS = ["NIFTY", "BANKNIFTY", "FINNIFTY", "MIDCPNIFTY"]
+SYMS = ["NIFTY", "BANKNIFTY", "FINNIFTY", "MIDCPNIFTY", "SENSEX", "BANKEX"]
 K3 = ["date", "symbol", "expiry"]
 
-fo = pd.read_parquet(ROOT / "data/processed/fo_index.parquet", columns=K3 + ["inst", "strike", "opt", "close", "contracts"])
+cols = K3 + ["inst", "strike", "opt", "close", "contracts"]
+fo = pd.concat([pd.read_parquet(ROOT / f"data/processed/{n}.parquet", columns=cols) for n in ("fo_index", "fo_bse")
+                if (ROOT / f"data/processed/{n}.parquet").exists()], ignore_index=True)
 fo = fo[(fo.inst == "OPT") & fo.symbol.isin(SYMS) & (fo.date < fo.expiry) & (fo.contracts > 0) & (fo.close >= 3 * TICK)]
 ex = fo[K3].drop_duplicates()
 ex["tau"] = tau(ex.date, ex.expiry)

@@ -39,6 +39,8 @@ def official_close():
     """Official NSE close per (symbol, date); last 1-min close where NSE's file is missing."""
     def build():
         s = pd.read_parquet(ROOT / "data/processed/index_daily.parquet").set_index(["symbol", "date"]).close
+        if (ROOT / "data/processed/bse_index_daily.parquet").exists():
+            s = pd.concat([s, pd.read_parquet(ROOT / "data/processed/bse_index_daily.parquet").set_index(["symbol", "date"]).close])
         extra = []
         for sym, name in SPOT_FILE.items():
             m = minute(name)
@@ -49,7 +51,13 @@ def official_close():
 
 
 def fo():
-    return _load("fo", lambda: pd.read_parquet(ROOT / "data/processed/fo_index.parquet"))
+    """NSE index F&O plus BSE (SENSEX/BANKEX) when built."""
+    def build():
+        parts = [pd.read_parquet(ROOT / "data/processed/fo_index.parquet")]
+        if (ROOT / "data/processed/fo_bse.parquet").exists():
+            parts.append(pd.read_parquet(ROOT / "data/processed/fo_bse.parquet"))
+        return pd.concat(parts, ignore_index=True)
+    return _load("fo", build)
 
 
 def surface():
@@ -60,7 +68,8 @@ def minute(name):
     return _load("min_" + name, lambda: pd.read_parquet(ROOT / f"data/processed/minute_{name}.parquet").close)
 
 
-SPOT_FILE = {"NIFTY": "nifty", "BANKNIFTY": "banknifty", "FINNIFTY": "finnifty", "MIDCPNIFTY": "midcpnifty"}
+SPOT_FILE = {"NIFTY": "nifty", "BANKNIFTY": "banknifty", "FINNIFTY": "finnifty", "MIDCPNIFTY": "midcpnifty",
+             "SENSEX": "sensex"}
 
 
 def _stamp(s):

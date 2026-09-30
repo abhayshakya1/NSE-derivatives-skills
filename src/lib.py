@@ -6,7 +6,8 @@ from scipy.special import ndtr, ndtri
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 R = 0.065  # ponytail: flat INR rate; <0.5% of premium for T<3m, use a T-bill curve if rate sensitivity ever matters
-LOT = {"NIFTY": 65, "BANKNIFTY": 30, "FINNIFTY": 60, "MIDCPNIFTY": 120, "NIFTYNXT50": 25}  # NSE lots as of 2026-09
+LOT = {"NIFTY": 65, "BANKNIFTY": 30, "FINNIFTY": 60, "MIDCPNIFTY": 120, "NIFTYNXT50": 25,
+       "SENSEX": 20, "BANKEX": 30}  # NSE/BSE lots as of 2026-09
 TICK = 0.05
 W_OVERNIGHT = 0.50  # share of a session's option time value priced overnight; fit on real 1-min tape Jul-Sep 2026 (V1)
 E_EXTRA_DAY = 0.15  # extra time value per non-trading calendar day inside a gap (weekend = 2); from Monday bias, V1b
