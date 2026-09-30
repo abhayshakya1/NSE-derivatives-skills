@@ -22,6 +22,30 @@ def universe():
             g = o[o.expiry == exps[k_exp]]
             ks = sorted(g.strike_price.unique(), key=lambda k: abs(k - spot))[: 2 * n + 1]
             keys.append(g[g.strike_price.isin(ks)].assign(symbol=sym, spot=spot))
+    return pd.concat(keys + [stock_universe()], ignore_index=True)
+
+
+def stock_universe(n=1):
+    """Near-month ATM +-n strikes of the P1f universe (top-50 liquid stocks of the last cycle): calibrates the
+    registered 1.5%-of-premium stock-option slippage."""
+    import strat_s1_xsvol as s1
+    fut, opt = s1.load(cut=None)
+    exps = sorted(opt.expiry.unique())
+    E0 = max(e for e in exps if e <= opt.date.max())
+    prev = max(e for e in exps if e < E0)
+    liq = opt[(opt.date > prev) & (opt.date <= E0)].groupby("symbol").contracts.sum().nlargest(s1.TOP).index
+    inst = paper.instruments("NSE")
+    o = inst[(inst.segment == "NSE_FO") & inst.underlying_symbol.isin(liq)].copy()
+    o["expiry"] = pd.to_datetime(o.expiry, unit="ms").dt.date
+    o = o[o.expiry == min(e for e in o.expiry.unique() if e >= dt.date.today())]
+    fk = o[o.instrument_type == "FUT"]
+    q = upstox.get("/v3/market-quote/ltp", auth=True, instrument_key=",".join(fk.instrument_key))
+    px = {v.get("instrument_token"): v.get("last_price") for v in q.values()}
+    spot = fk.set_index("underlying_symbol").instrument_key.map(px).dropna()
+    keys = []
+    for sym, g in o[o.instrument_type.isin(["CE", "PE"]) & o.underlying_symbol.isin(spot.index)].groupby("underlying_symbol"):
+        ks = sorted(g.strike_price.unique(), key=lambda k: abs(k - spot[sym]))[: 2 * n + 1]
+        keys.append(g[g.strike_price.isin(ks)].assign(symbol=sym, spot=spot[sym]))
     return pd.concat(keys, ignore_index=True)
 
 
