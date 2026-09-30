@@ -58,7 +58,7 @@ def live_s1(sym, day, iv_var):
 
 def chain(o, E, spot, day):
     """15:28 marks for expiry E near spot -> (pivot CE/PE by strike, T, parity forward F, ATM strike K, ATM IV)."""
-    near = o[(o.expiry == E) & ((o.strike_price / spot - 1).abs() <= 0.03)]
+    near = o[(o.expiry == E) & ((o.strike_price / spot - 1).abs() <= 0.06)]  # 1-sigma at n=3 passes 3% once IV > ~25%
     near = near.assign(mark=[mark(k, day) for k in near.instrument_key]).dropna(subset=["mark"])
     piv = near.pivot_table(index="strike_price", columns="instrument_type", values="mark").dropna()
     T = float(lib.tau(pd.Timestamp.combine(day, MARK), pd.Timestamp(E))[0])
