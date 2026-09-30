@@ -33,6 +33,14 @@ def _ols(A, y):
     return beta, np.var(y - A @ beta)
 
 
+def fit(symbol, h, end=lib.HOLDOUT):
+    """Frozen log-HAR+VIX coefficients on data before `end` (for live use): returns (beta[5], residual variance)."""
+    X, rv = features(symbol)
+    y = np.log(rv[::-1].rolling(h).mean()[::-1].shift(-1)).reindex(X.index)
+    tr = X[X.index < end].iloc[:-h].assign(y=y).dropna()
+    return _ols(np.c_[np.ones(len(tr)), tr[COLS]], tr.y)
+
+
 def forecast(symbol, h):
     X, rv = features(symbol)
     y = np.log(rv[::-1].rolling(h).mean()[::-1].shift(-1)).reindex(X.index)  # log mean RV over t+1..t+h
