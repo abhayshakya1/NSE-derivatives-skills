@@ -169,7 +169,10 @@ def enter(day):
             exit_d = next_session(next_session(day))
             rows += [leg("weekend_long", sym, day, E, K, opt, lot, float(piv.loc[K, opt]), exit_d) for opt in ("CE", "PE")]
             notes.append({**ctx, "action": f"weekend_long: entered K={K}, exit {exit_d}"})
-    f_rows, f_notes = enter_p1f(day, inst["NSE"])
+    try:  # a P1f failure must never cost the index variants their entries
+        f_rows, f_notes = enter_p1f(day, inst["NSE"])
+    except Exception as e:
+        f_rows, f_notes = [], [{"date": day, "symbol": "STOCKS", "action": f"stock_short_rich: ERROR {type(e).__name__}: {e}"[:300]}]
     rows += f_rows; notes += f_notes
     PAPER.mkdir(parents=True, exist_ok=True)
     close_early(day, allo)
@@ -202,15 +205,16 @@ def enter_p1f(day, nse):
     """P1f (registered it42): on the first session after an NSE monthly stock expiry, short 1-lot ATM straddles on the
     IV-rich quintile of s = log(HV/IV) among the top-50 liquid stocks (S2); exit at 15:28 on the session before E1."""
     import strat_s1_xsvol as s1
-    if LEDGER.exists() and ((pd.read_csv(LEDGER).variant == "stock_short_rich")
-                            & (pd.read_csv(LEDGER).entry_date.astype(str) == str(day))).any():
+    f = pd.read_parquet(lib.ROOT / "data/processed/fo_stock.parquet", columns=["date", "expiry"], filters=[("inst", "==", "FUT")])
+    E0 = f.date[f.date < pd.Timestamp(day)].max()  # last bhavcopy session before the entry day (cheap test first)
+    if pd.Timestamp(day) < P1F_START or E0 not in set(f.expiry) or next_session(E0.date()) != day:
+        return [], []
+    L = pd.read_csv(LEDGER) if LEDGER.exists() else pd.DataFrame(columns=["variant", "entry_date"])
+    if ((L.variant == "stock_short_rich") & (L.entry_date.astype(str) == str(day))).any():
         return [], []  # already entered (a retry)
     fut, opt = s1.load(cut=None)
     fut, opt = fut[fut.date < pd.Timestamp(day)], opt[opt.date < pd.Timestamp(day)]  # only what was known at entry
-    E0 = fut.date.max()  # last bhavcopy session before the entry day
     exps = sorted(opt.expiry.unique())
-    if pd.Timestamp(day) < P1F_START or E0 not in set(exps) or next_session(E0.date()) != day:
-        return [], []
     prev = max(e for e in exps if e < E0)
     liq = opt[(opt.date > prev) & (opt.date <= E0)].groupby("symbol").contracts.sum().nlargest(s1.TOP).index
     o = nse[(nse.segment == "NSE_FO") & nse.underlying_symbol.isin(liq)].copy()
