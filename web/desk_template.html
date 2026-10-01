@@ -1,0 +1,405 @@
+<title>NSE Paper Desk</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600&family=Newsreader:opsz,wght@6..72,500;6..72,600&display=swap">
+<style>
+/* Layout: a risk-desk monitor: status header, KPI strip, chart + activity, then trade cards with the reasoning behind each entry, then strategies, schedule, system and research panels */
+:root {
+  --bg: #f2f5f7; --panel: #ffffff; --sunk: #f6f8fa; --ink: #121a26; --muted: #5a6575; --rule: #dde3e9;
+  --accent: #0b6b74; --accent-soft: rgba(11, 107, 116, .11);
+  --gain: #13753f; --gain-soft: rgba(19, 117, 63, .11); --loss: #b42318; --loss-soft: rgba(180, 35, 24, .10);
+  --warn: #a8660f; --warn-soft: rgba(168, 102, 15, .12);
+  --display: "Newsreader", Georgia, "Times New Roman", serif;
+  --ui: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --num: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0c1117; --panel: #131a23; --sunk: #0f151d; --ink: #e5eaf0; --muted: #96a1b0; --rule: #243040;
+    --accent: #4db3bc; --accent-soft: rgba(77, 179, 188, .14);
+    --gain: #4cc38a; --gain-soft: rgba(76, 195, 138, .13); --loss: #f07b70; --loss-soft: rgba(240, 123, 112, .13);
+    --warn: #e2a453; --warn-soft: rgba(226, 164, 83, .14); color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0c1117; --panel: #131a23; --sunk: #0f151d; --ink: #e5eaf0; --muted: #96a1b0; --rule: #243040;
+  --accent: #4db3bc; --accent-soft: rgba(77, 179, 188, .14);
+  --gain: #4cc38a; --gain-soft: rgba(76, 195, 138, .13); --loss: #f07b70; --loss-soft: rgba(240, 123, 112, .13);
+  --warn: #e2a453; --warn-soft: rgba(226, 164, 83, .14); color-scheme: dark;
+}
+* { box-sizing: border-box; }
+body { background: var(--bg); color: var(--ink); font-family: var(--ui); font-size: 14.5px; line-height: 1.5; }
+.wrap { max-width: 1240px; margin: 0 auto; padding-inline: 20px; padding-block: 22px 60px; display: grid; gap: 18px; }
+.top { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-end; gap: 14px 24px; }
+.eyebrow { margin: 0; font: 500 11.5px/1.4 var(--num); letter-spacing: .07em; text-transform: uppercase; color: var(--muted); }
+h1 { margin: 4px 0 2px; font: 600 clamp(26px, 3.6vw, 36px)/1.1 var(--display); }
+h2 { margin: 0; font: 600 18px/1.25 var(--display); }
+h3 { margin: 0; font: 600 15px/1.3 var(--ui); }
+.meta { margin: 0; color: var(--muted); font-size: 13px; }
+.meta b { color: var(--ink); font-weight: 500; font-family: var(--num); }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.chip { display: inline-flex; align-items: center; gap: 6px; padding: 5px 10px; border-radius: 999px; font: 500 12px/1 var(--ui);
+  background: var(--panel); border: 1px solid var(--rule); white-space: nowrap; }
+.chip::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--dot, var(--muted)); }
+.chip.ok { --dot: var(--gain); } .chip.bad { --dot: var(--loss); } .chip.warn { --dot: var(--warn); }
+nav.jump { position: sticky; top: env(safe-area-inset-top, 0px); z-index: 5; display: flex; gap: 4px; overflow-x: auto;
+  padding: 6px; background: color-mix(in srgb, var(--bg) 88%, transparent); backdrop-filter: blur(6px); border-bottom: 1px solid var(--rule); }
+nav.jump a { color: var(--muted); text-decoration: none; font: 500 13px/1 var(--ui); padding: 7px 11px; border-radius: 7px; white-space: nowrap; }
+nav.jump a:hover, nav.jump a:focus-visible { color: var(--ink); background: var(--panel); outline: none; }
+.kpis { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); background: var(--panel); border: 1px solid var(--rule); border-radius: 12px; overflow: hidden; }
+.kpi { padding: 14px 16px; border-left: 1px solid var(--rule); display: grid; gap: 3px; min-width: 0; }
+.kpi:first-child { border-left: 0; }
+.kpi .l { font-size: 12px; color: var(--muted); }
+.kpi .v { font: 600 22px/1.15 var(--num); font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.kpi .s { font-size: 12px; color: var(--muted); font-family: var(--num); }
+.pos { color: var(--gain); } .neg { color: var(--loss); }
+.grid { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 16px; }
+.panel { background: var(--panel); border: 1px solid var(--rule); border-radius: 12px; padding: 16px; display: grid; gap: 12px; align-content: start; min-width: 0; }
+.span8 { grid-column: span 8; } .span4 { grid-column: span 4; } .span6 { grid-column: span 6; } .span12 { grid-column: 1 / -1; }
+.head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 6px 14px; }
+.sub { margin: 0; color: var(--muted); font-size: 13px; }
+svg { width: 100%; height: auto; display: block; overflow: visible; }
+.gl { stroke: var(--rule); } .ax { stroke: var(--muted); } .tick { fill: var(--muted); font: 11px var(--num); }
+.bar-pos { fill: var(--gain); } .bar-neg { fill: var(--loss); } .eq { fill: none; stroke: var(--accent); stroke-width: 2; }
+.eqdot { fill: var(--accent); } .vlab { fill: var(--ink); font: 600 11px var(--num); }
+.tbl { overflow-x: auto; }
+table { width: 100%; border-collapse: collapse; font-size: 13px; }
+th, td { padding: 7px 8px; border-bottom: 1px solid var(--rule); text-align: left; vertical-align: top; }
+th { font: 500 11px/1.3 var(--num); letter-spacing: .04em; text-transform: uppercase; color: var(--muted); white-space: nowrap; }
+td.n, th.n { text-align: right; font-family: var(--num); font-variant-numeric: tabular-nums; white-space: nowrap; }
+tr:last-child td { border-bottom: 0; }
+.cards { display: grid; gap: 14px; }
+.trade { background: var(--panel); border: 1px solid var(--rule); border-radius: 12px; overflow: hidden; }
+.trade .th { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; justify-content: space-between; padding: 14px 16px; border-bottom: 1px solid var(--rule); }
+.trade .tb { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 0; }
+.trade .tb > div { padding: 14px 16px; min-width: 0; }
+.trade .tb > div + div { border-left: 1px solid var(--rule); background: var(--sunk); }
+.badge { font: 600 10.5px/1 var(--num); letter-spacing: .06em; padding: 4px 7px; border-radius: 5px; text-transform: uppercase; }
+.badge.short { background: var(--accent-soft); color: var(--accent); } .badge.long { background: var(--warn-soft); color: var(--warn); }
+.tmeta { display: flex; flex-wrap: wrap; gap: 4px 14px; color: var(--muted); font-size: 12.5px; }
+.tmeta b { color: var(--ink); font-weight: 500; }
+.big { font: 600 20px/1 var(--num); font-variant-numeric: tabular-nums; }
+ul.why { list-style: none; margin: 0; padding: 0; display: grid; gap: 7px; }
+ul.why li { display: grid; grid-template-columns: 18px minmax(0, 1fr); gap: 6px; font-size: 13px; }
+ul.why li::before { content: "✓"; color: var(--gain); font-weight: 700; }
+ul.why li.caution::before { content: "!"; color: var(--warn); }
+.sig { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+.sig span { font: 500 11.5px/1 var(--num); padding: 5px 7px; border-radius: 6px; background: var(--panel); border: 1px solid var(--rule); color: var(--muted); }
+.sig span b { color: var(--ink); font-weight: 600; }
+.lbl { font: 500 11px/1.3 var(--num); letter-spacing: .05em; text-transform: uppercase; color: var(--muted); margin: 0 0 8px; }
+.strats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+.strat { background: var(--panel); border: 1px solid var(--rule); border-radius: 12px; padding: 14px 16px; display: grid; gap: 8px; align-content: start; }
+.strat p { margin: 0; font-size: 13px; } .strat .ev { color: var(--muted); }
+.prog { display: flex; flex-wrap: wrap; gap: 6px 12px; font: 500 12px/1.3 var(--num); padding-top: 8px; border-top: 1px dashed var(--rule); }
+.sched { display: grid; gap: 0; }
+.sched .day { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 12px; padding: 9px 0; border-bottom: 1px solid var(--rule); }
+.sched .day:last-child { border-bottom: 0; }
+.sched .d { font: 600 12.5px/1.4 var(--num); } .sched .d span { display: block; color: var(--muted); font-weight: 400; }
+.sched ul { margin: 0; padding-left: 16px; display: grid; gap: 3px; font-size: 13px; }
+.empty { padding: 18px; border: 1px dashed var(--rule); border-radius: 10px; color: var(--muted); font-size: 13px; background: var(--sunk); }
+.mini { display: grid; gap: 5px; }
+.mini .row { display: grid; grid-template-columns: 74px minmax(0, 1fr) 34px; gap: 8px; align-items: center; font: 12px var(--num); }
+.mini .track { height: 8px; background: var(--accent-soft); border-radius: 4px; overflow: hidden; }
+.mini .fill { height: 100%; background: var(--accent); border-radius: 4px; }
+.stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+.stat { background: var(--sunk); border-radius: 8px; padding: 10px; } .stat .v { font: 600 17px/1.2 var(--num); } .stat .l { font-size: 11.5px; color: var(--muted); }
+ol.find { margin: 0; padding-left: 18px; display: grid; gap: 5px; font-size: 13px; }
+.foot { color: var(--muted); font-size: 12px; max-width: 90ch; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+@media (max-width: 980px) {
+  .kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .kpi:nth-child(4) { border-left: 0; } .kpi:nth-child(n+4) { border-top: 1px solid var(--rule); }
+  .span8, .span4, .span6 { grid-column: 1 / -1; }
+  .strats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .trade .tb { grid-template-columns: 1fr; } .trade .tb > div + div { border-left: 0; border-top: 1px solid var(--rule); }
+}
+@media (max-width: 560px) {
+  .wrap { padding-inline: 16px; }
+  .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .kpi { border-left: 0; border-top: 1px solid var(--rule); } .kpi:nth-child(-n+2) { border-top: 0; }
+  .kpi:nth-child(even) { border-left: 1px solid var(--rule); }
+  .strats { grid-template-columns: 1fr; } .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .sched .day { grid-template-columns: 1fr; gap: 4px; }
+}
+@media (prefers-reduced-motion: reduce) { * { scroll-behavior: auto !important; } }
+</style>
+
+<main class="wrap">
+  <header class="top">
+    <div>
+      <p class="eyebrow">Paper money only · NSE &amp; BSE derivatives · read-only market data</p>
+      <h1>NSE Paper Desk</h1>
+      <p class="meta">Updated <b id="gen"></b> · positions valued at <b id="mday"></b> 15:28 IST</p>
+    </div>
+    <div class="chips" id="health" aria-label="Job health"></div>
+  </header>
+
+  <nav class="jump" aria-label="Sections">
+    <a href="#overview">Overview</a><a href="#open">Open trades</a><a href="#closed">Closed</a>
+    <a href="#strategies">Strategies</a><a href="#schedule">Schedule</a><a href="#system">System</a><a href="#research">Research</a>
+  </nav>
+
+  <section class="kpis" id="overview" aria-label="Headline numbers"></section>
+
+  <section class="grid">
+    <div class="panel span8">
+      <div class="head"><h2>Book value and day P&amp;L</h2><p class="sub" id="eqsub"></p></div>
+      <div id="eqchart"></div>
+    </div>
+    <div class="panel span4">
+      <div class="head"><h2>Activity</h2><p class="sub">positions opened</p></div>
+      <div class="stats" id="actstats"></div>
+      <div class="mini" id="actdays"></div>
+    </div>
+  </section>
+
+  <section class="panel span12" id="open" style="background: transparent; border: 0; padding: 0;">
+    <div class="head"><h2>Open trades</h2><p class="sub">Every position with the rule that triggered it, its live value, and when it closes</p></div>
+    <div class="cards" id="opencards"></div>
+  </section>
+
+  <section class="panel" id="closed">
+    <div class="head"><h2>Closed trades</h2><p class="sub">Square-offs and settlements, net of all costs</p></div>
+    <div id="closedtbl"></div>
+  </section>
+
+  <section id="strategies" class="grid" style="gap: 12px;">
+    <div class="head span12"><h2>Strategies</h2><p class="sub">What each paper strategy does, why it is live, and how it is doing</p></div>
+    <div class="strats span12" id="stratcards"></div>
+  </section>
+
+  <section class="grid">
+    <div class="panel span6" id="schedule">
+      <div class="head"><h2>Coming up</h2><p class="sub">next ten days, all times IST</p></div>
+      <div class="sched" id="schedlist"></div>
+    </div>
+    <div class="panel span6" id="system">
+      <div class="head"><h2>System</h2><p class="sub">scheduled jobs on the research server</p></div>
+      <div class="tbl"><table id="jobs"></table></div>
+      <p class="lbl" style="margin-top: 6px;">Stock-option spreads (live order book)</p>
+      <div class="stats" id="spreads"></div>
+      <p class="sub" id="spreadnote"></p>
+    </div>
+  </section>
+
+  <section class="panel" id="research">
+    <div class="head"><h2>Research</h2><p class="sub" id="ressub"></p></div>
+    <div class="grid" style="gap: 16px;">
+      <div class="span6" style="min-width: 0;"><p class="lbl">Latest findings</p><ol class="find" id="findings"></ol></div>
+      <div class="span6" style="min-width: 0;"><p class="lbl">Open items</p><ol class="find" id="openitems"></ol></div>
+    </div>
+  </section>
+
+  <p class="foot">Paper trading only: no orders are placed, and positions never touch a real account. Prices come from a read-only Upstox client
+    (1-minute candles at 15:28) and NSE/BSE daily files. P&amp;L includes brokerage, STT, exchange charges, stamp duty, GST and modeled slippage.</p>
+</main>
+
+<script>
+const D = /*DATA*/null;
+const NS = "http://www.w3.org/2000/svg";
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const inr = (v, sign = false) => v == null ? "—" : (v < 0 ? "−" : (sign && v > 0 ? "+" : "")) + "₹" + Math.abs(Math.round(v)).toLocaleString("en-IN");
+const num = (v, d = 2) => v == null ? "—" : Number(v).toLocaleString("en-IN", { minimumFractionDigits: d, maximumFractionDigits: d });
+const pct = (v, d = 1) => v == null ? "—" : (v * 100).toFixed(d) + "%";
+const cls = v => v == null ? "" : v > 0 ? "pos" : v < 0 ? "neg" : "";
+const day = s => new Date(s + "T00:00:00").toLocaleDateString("en-GB", { weekday: "short", day: "2-digit", month: "short" });
+function mk(tag, attrs, parent, text) {
+  const e = document.createElementNS(NS, tag);
+  for (const k in attrs) e.setAttribute(k, attrs[k]);
+  if (text !== undefined) e.textContent = text;
+  if (parent) parent.appendChild(e);
+  return e;
+}
+function nice(lo, hi, n) {
+  const span = (hi - lo) || Math.max(Math.abs(hi), 1), raw = span / n, p = Math.pow(10, Math.floor(Math.log10(raw))), m = raw / p;
+  const step = (m <= 1 ? 1 : m <= 2 ? 2 : m <= 2.5 ? 2.5 : m <= 5 ? 5 : 10) * p, ticks = [];
+  const a = Math.floor(lo / step) * step, b = Math.ceil(hi / step) * step;
+  for (let v = a; v <= b + step / 2; v += step) ticks.push(Math.round(v / step) * step);
+  return { a, b: b === a ? a + step : b, ticks };
+}
+const VNAME = Object.fromEntries((D?.strategies || []).map(s => [s.key, s.name]));
+
+function render() {
+  $("gen").textContent = D.generated;
+  $("mday").textContent = D.mark_day;
+  $("health").innerHTML = D.health.map(h => {
+    const st = h.exit === 0 ? "ok" : h.exit == null ? "warn" : "bad";
+    return `<span class="chip ${st}" title="${esc(h.what)} · last ${esc(h.date)} · ${esc(h.note)}">${esc(h.job)}</span>`;
+  }).join("");
+
+  const dl = D.daily || [], last = dl[dl.length - 1];
+  const open = D.trades.filter(t => t.status === "open"), closed = D.trades.filter(t => t.status === "closed");
+  const wk = Object.entries(D.counts.entries_by_week || {}).pop(), mo = Object.entries(D.counts.entries_by_month || {}).pop();
+  const shortPrem = -D.trades.filter(t => t.status === "open" && t.premium < 0).reduce((a, t) => a + t.premium, 0);
+  const longPrem = D.trades.filter(t => t.status === "open" && t.premium > 0).reduce((a, t) => a + t.premium, 0);
+  const margin = D.book.reduce((a, b) => a + (b.margin_est || 0), 0);
+  const kpis = [
+    ["Day P&L", inr(last?.day, true), last ? day(last.date) : "no session yet", cls(last?.day)],
+    ["Total P&L", inr(last?.equity, true), "since the first entry, after costs", cls(last?.equity)],
+    ["Open trades", String(open.length), `${D.positions.length} option legs`, ""],
+    ["Opened this week", String(wk ? wk[1] : 0), wk ? wk[0] : "", ""],
+    ["Opened this month", String(mo ? mo[1] : 0), mo ? mo[0] : "", ""],
+    ["Premium at work", inr(shortPrem), `sold · ${inr(longPrem)} bought · margin ≈ ${inr(margin)}`, ""],
+  ];
+  $("overview").innerHTML = kpis.map(([l, v, s, c]) => `<div class="kpi"><span class="l">${l}</span><span class="v ${c}">${v}</span><span class="s">${esc(s)}</span></div>`).join("");
+
+  equityChart(dl);
+  activity();
+  openCards(open);
+  closedTable(closed);
+  strategies();
+  schedule();
+  system();
+  research();
+}
+
+function equityChart(dl) {
+  const host = $("eqchart");
+  $("eqsub").textContent = dl.length ? `${dl.length} session${dl.length > 1 ? "s" : ""} so far · bars = day P&L, line = total` : "";
+  if (!dl.length) { host.innerHTML = `<div class="empty">The book is valued every session at 15:28; the chart starts with the first valuation.</div>`; return; }
+  const W = 760, H = 250, m = { l: 74, r: 16, t: 16, b: 30 };
+  const svg = mk("svg", { viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": "Day P&L bars and total book value line" }, host);
+  const vals = dl.flatMap(d => [d.day, d.equity]);
+  const s = nice(Math.min(0, ...vals), Math.max(0, ...vals), 4);
+  const Y = v => m.t + (s.b - v) / (s.b - s.a) * (H - m.t - m.b);
+  const bw = (W - m.l - m.r) / Math.max(dl.length, 6), X = i => m.l + bw * (i + 0.5);
+  for (const t of s.ticks) {
+    mk("line", { x1: m.l, x2: W - m.r, y1: Y(t), y2: Y(t), class: t === 0 ? "ax" : "gl" }, svg);
+    mk("text", { x: m.l - 8, y: Y(t) + 4, class: "tick", "text-anchor": "end" }, svg, inr(t));
+  }
+  dl.forEach((d, i) => {
+    const y = Math.min(Y(d.day), Y(0)), h = Math.max(Math.abs(Y(d.day) - Y(0)), 1);
+    const r = mk("rect", { x: X(i) - bw * 0.28, y, width: bw * 0.56, height: h, rx: 2, class: d.day >= 0 ? "bar-pos" : "bar-neg" }, svg);
+    mk("title", {}, r, `${d.date}: day ${inr(d.day, true)}, total ${inr(d.equity, true)}`);
+    mk("text", { x: X(i), y: H - 9, class: "tick", "text-anchor": "middle" }, svg, day(d.date));
+  });
+  const path = dl.map((d, i) => `${i ? "L" : "M"}${X(i).toFixed(1)},${Y(d.equity).toFixed(1)}`).join("");
+  mk("path", { d: path, class: "eq" }, svg);
+  const lx = X(dl.length - 1), ly = Y(dl[dl.length - 1].equity);
+  mk("circle", { cx: lx, cy: ly, r: 4, class: "eqdot" }, svg);
+  mk("text", { x: lx + 8, y: ly - 8, class: "vlab" }, svg, inr(dl[dl.length - 1].equity, true));
+}
+
+function activity() {
+  const c = D.counts || {}, byDay = Object.entries(c.entries_by_day || {}).slice(-8);
+  const ex = Object.values(c.exits_by_day || {}).reduce((a, b) => a + b, 0);
+  const tot = Object.values(c.entries_by_day || {}).reduce((a, b) => a + b, 0);
+  $("actstats").innerHTML = [["Positions opened", tot], ["Closed", ex], ["Days active", byDay.length], ["Strategies live", new Set(D.trades.map(t => t.variant)).size]]
+    .map(([l, v]) => `<div class="stat"><div class="v">${v}</div><div class="l">${l}</div></div>`).join("");
+  const mx = Math.max(1, ...byDay.map(d => d[1]));
+  $("actdays").innerHTML = byDay.length ? byDay.map(([d, n]) => `<div class="row"><span>${day(d)}</span><span class="track"><span class="fill" style="display:block;width:${n / mx * 100}%"></span></span><span>${n}</span></div>`).join("")
+    : `<div class="empty">No positions yet.</div>`;
+}
+
+function legsTable(t) {
+  const rows = t.legs.map(l => {
+    const ch = l.mark != null ? (l.mark - l.entry) * l.qty : null;
+    return `<tr><td>${l.qty > 0 ? "Bought" : "Sold"} ${esc(l.opt)}</td><td class="n">${num(l.strike, 0)}</td><td class="n">${Math.abs(l.qty)}</td>
+      <td class="n">${num(l.entry)}</td><td class="n">${num(l.mark ?? l.exit)}</td><td class="n ${cls(ch)}">${inr(ch, true)}</td></tr>`;
+  }).join("");
+  return `<div class="tbl"><table><thead><tr><th>Leg</th><th class="n">Strike</th><th class="n">Qty</th><th class="n">Entry</th><th class="n">${t.status === "open" ? "Now" : "Exit"}</th><th class="n">Move</th></tr></thead><tbody>${rows}</tbody></table></div>`;
+}
+
+function sigChips(s) {
+  if (!s) return "";
+  const out = [];
+  if (s.spot != null) out.push(`Spot <b>${num(s.spot, 1)}</b>`);
+  if (s.F != null) out.push(`Forward <b>${num(s.F, 1)}</b>`);
+  if (s.atm_iv != null) out.push(`ATM IV <b>${pct(s.atm_iv)}</b>`);
+  if (s.tau_sessions != null) out.push(`To expiry <b>${num(s.tau_sessions, 1)} sessions</b>`);
+  if (s.w != null) out.push(`1σ move <b>±${num(s.w, 1)}</b>`);
+  if (s.s1 != null) out.push(`Richness s1 <b>${num(s.s1, 3)}</b>`);
+  if (s.vix != null) out.push(`VIX <b>${num(s.vix)}</b> vs 80th pct <b>${num(s.vix_q80)}</b>`);
+  return out.length ? `<div class="sig">${out.map(x => `<span>${x}</span>`).join("")}</div>` : "";
+}
+
+function openCards(open) {
+  const host = $("opencards");
+  if (!open.length) { host.innerHTML = `<div class="empty">No open positions.</div>`; return; }
+  const groups = {};
+  for (const t of open) (groups[`${t.variant}|${t.entry_date}`] ??= []).push(t);
+  const strat = Object.fromEntries(D.strategies.map(s => [s.key, s]));
+  host.innerHTML = Object.values(groups).map(g => {
+    const t0 = g[0], st = strat[t0.variant] || {}, side = st.side || (t0.premium > 0 ? "long" : "short");
+    const pnl = g.reduce((a, t) => a + (t.pnl || 0), 0), prem = g.reduce((a, t) => a + t.premium, 0);
+    const head = `<div class="th"><div style="display:grid;gap:5px;min-width:0;">
+        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;"><h3>${esc(t0.name)}</h3><span class="badge ${side}">${side}</span></div>
+        <div class="tmeta"><span>Opened <b>${day(t0.entry_date)} ${t0.entry_time}</b></span><span>Square-off <b>${esc(t0.exit_plan)}</b></span>
+        <span>${g.length > 1 ? `<b>${g.length}</b> positions · ` : ""}premium ${prem < 0 ? "received" : "paid"} <b>${inr(Math.abs(prem))}</b></span></div></div>
+        <div style="text-align:right;"><div class="big ${cls(pnl)}">${inr(pnl, true)}</div><div class="tmeta" style="justify-content:flex-end;">P&amp;L after costs</div></div></div>`;
+    if (t0.variant === "stock_short_rich") {
+      const rows = g.slice().sort((a, b) => (a.signals?.s ?? 0) - (b.signals?.s ?? 0)).map(t => {
+        const e = t.legs.reduce((a, l) => a + l.entry, 0), n = t.legs.reduce((a, l) => a + (l.mark ?? NaN), 0);
+        return `<tr><td><b>${esc(t.symbol)}</b></td><td class="n">${num(t.legs[0].strike, 0)}</td><td class="n">${Math.abs(t.legs[0].qty)}</td>
+          <td class="n">${num(e)}</td><td class="n">${num(isNaN(n) ? null : n)}</td><td class="n">${pct(t.signals?.iv)}</td><td class="n">${pct(t.signals?.hv)}</td>
+          <td class="n">${num(t.signals?.s, 3)}</td><td class="n ${cls(t.pnl)}">${inr(t.pnl, true)}</td></tr>`;
+      }).join("");
+      const why = t0.checklist.filter((_, i) => i !== 1 && i !== 3);
+      return `<article class="trade">${head}<div class="tb"><div><p class="lbl">Positions · straddle = sold call + sold put at the same strike</p>
+        <div class="tbl"><table><thead><tr><th>Stock</th><th class="n">Strike</th><th class="n">Lot</th><th class="n">Sold at</th><th class="n">Now</th>
+        <th class="n">IV</th><th class="n">1y HV</th><th class="n">s</th><th class="n">P&amp;L</th></tr></thead><tbody>${rows}</tbody></table></div></div>
+        <div><p class="lbl">Why these entries</p><ul class="why">${why.map(x => `<li>${esc(x)}</li>`).join("")}
+        <li>s = log(HV ÷ IV): the more negative, the richer the option relative to how much the stock has actually moved</li></ul>
+        <p class="sub" style="margin-top:10px;">${t0.eligible ? `${t0.eligible} stocks were eligible; the ${g.length} richest were sold.` : ""}</p></div></div></article>`;
+    }
+    return g.map(t => `<article class="trade">${g.length > 1 ? head.replace(esc(t0.name), esc(t0.name) + " · " + esc(t.symbol)) : head}
+      <div class="tb"><div><p class="lbl">${esc(t.symbol)} · expiry ${day(t.expiry)}</p>${legsTable(t)}</div>
+      <div><p class="lbl">Why this entry</p><ul class="why">${t.checklist.map(x => `<li class="${/caution/i.test(x) ? "caution" : ""}">${esc(x)}</li>`).join("")}</ul>${sigChips(t.signals)}</div></div></article>`).join("");
+  }).join("");
+}
+
+function closedTable(closed) {
+  const nextExit = D.schedule.find(e => /close|settle/i.test(e.event));
+  if (!closed.length) {
+    $("closedtbl").innerHTML = `<div class="empty">No trades closed yet.${nextExit ? ` Next: ${esc(nextExit.event)} on ${day(nextExit.date)}.` : ""}</div>`;
+    return;
+  }
+  $("closedtbl").innerHTML = `<div class="tbl"><table><thead><tr><th>Strategy</th><th>Symbol</th><th>Opened</th><th>Closed</th><th class="n">Premium</th><th class="n">P&amp;L</th></tr></thead><tbody>${
+    closed.map(t => `<tr><td>${esc(t.name)}</td><td>${esc(t.symbol)}</td><td>${day(t.entry_date)}</td><td>${day(t.exit_date)}</td>
+      <td class="n">${inr(t.premium)}</td><td class="n ${cls(t.pnl)}">${inr(t.pnl, true)}</td></tr>`).join("")}</tbody></table></div>`;
+}
+
+function strategies() {
+  const sb = Object.fromEntries((D.scoreboard || []).map(r => [r.variant + (r.variant === "stock_short_rich" ? "" : "|" + r.symbol), r]));
+  const book = Object.fromEntries(D.book.map(b => [b.variant, b]));
+  $("stratcards").innerHTML = D.strategies.map(s => {
+    const b = book[s.key], rows = (D.scoreboard || []).filter(r => r.variant === s.key);
+    const prog = rows.length ? rows.map(r => `${esc(r.symbol)}: <b>${r.n}</b> closed · mean ${r.unit === "pct" ? pct(r.mean) : inr(r.mean, true)}${r.status ? ` · <span class="${r.status === "below" ? "neg" : ""}">${r.status} backtest band</span>` : ""}`).join("<br>")
+      : "No completed trades yet";
+    return `<div class="strat"><div style="display:flex;gap:8px;align-items:center;justify-content:space-between;flex-wrap:wrap;"><h3>${esc(s.name)}</h3><span class="badge ${s.side}">${s.side}</span></div>
+      <p class="tmeta"><span>Live since <b>${day(s.since)}</b></span><span>${esc(s.cadence)}</span></p>
+      <p>${esc(s.rule)}</p><p class="ev">${esc(s.evidence)}</p><p class="ev">Risk: ${esc(s.risk)}</p>
+      <div class="prog"><span>${prog}</span>${b && b.open_legs ? `<span>Open now: <b>${b.open_legs}</b> legs · <b class="${cls(b.unrealized)}">${inr(b.unrealized, true)}</b></span>` : ""}</div></div>`;
+  }).join("");
+}
+
+function schedule() {
+  const by = {};
+  for (const e of D.schedule) (by[e.date] ??= []).push(e.event);
+  const keys = Object.keys(by);
+  $("schedlist").innerHTML = keys.length ? keys.map(d => `<div class="day"><div class="d">${day(d)}<span>${d}</span></div><ul>${by[d].map(x => `<li>${esc(x)}</li>`).join("")}</ul></div>`).join("")
+    : `<div class="empty">Nothing scheduled in the next ten days.</div>`;
+}
+
+function system() {
+  $("jobs").innerHTML = `<thead><tr><th>Job</th><th>Last run</th><th>Result</th></tr></thead><tbody>${D.health.map(h => `<tr>
+    <td><b>${esc(h.job)}</b><div class="sub">${esc(h.what)}</div></td><td class="n">${h.date ? esc(h.date.slice(0, 4) + "-" + h.date.slice(4, 6) + "-" + h.date.slice(6)) : "—"}</td>
+    <td><span class="chip ${h.exit === 0 ? "ok" : h.exit == null ? "warn" : "bad"}">${h.exit === 0 ? "ok" : h.exit == null ? "running / no exit" : "exit " + h.exit}</span><div class="sub">${esc(h.note)}</div></td></tr>`).join("")}</tbody>`;
+  const s = D.spreads;
+  if (!s) { $("spreads").innerHTML = ""; $("spreadnote").textContent = "No order-book samples yet (needs the morning token)."; return; }
+  $("spreads").innerHTML = [["Median half-spread", s.median.toFixed(2) + "%"], ["75th percentile", s.p75.toFixed(2) + "%"], ["90th percentile", s.p90.toFixed(2) + "%"], ["Within the 1.5% cost model", pct(s.within_1_5, 0)]]
+    .map(([l, v]) => `<div class="stat"><div class="v">${v}</div><div class="l">${l}</div></div>`).join("");
+  $("spreadnote").textContent = `${s.quotes.toLocaleString("en-IN")} quotes on ${s.day.slice(0, 4)}-${s.day.slice(4, 6)}-${s.day.slice(6)} (${s.snapshots} samples). Widest: ` +
+    Object.entries(s.widest).reverse().map(([k, v]) => `${k} ${v.toFixed(2)}%`).join(", ") + ".";
+}
+
+function research() {
+  const r = D.research;
+  $("ressub").textContent = `${r.findings} findings · ${r.trials ?? "—"} logged trials · ${r.last_log}`;
+  $("findings").innerHTML = r.latest.map(x => `<li>${esc(x)}</li>`).join("");
+  $("openitems").innerHTML = r.open_items.map(x => `<li>${esc(x)}</li>`).join("");
+}
+
+if (D) render();
+</script>

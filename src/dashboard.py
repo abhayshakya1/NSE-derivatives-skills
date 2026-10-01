@@ -116,7 +116,8 @@ def schedule(L, inst):
     nxt = next((x for x in se if x >= today), None)
     if nxt:
         ev.append((paper.next_session(nxt), f"P1f entry: new stock cycle after the {nxt:%d %b} monthly expiry"))
-    return [{"date": str(d), "event": t} for d, t in sorted(set(ev)) if today <= d <= horizon]
+    done = dt.datetime.now().time() >= dt.time(15, 31)  # today's events are past after the 15:30 run
+    return [{"date": str(d), "event": t} for d, t in sorted(set(ev)) if (today < d or (d == today and not done)) and d <= horizon]
 
 
 def spreads():
@@ -144,6 +145,129 @@ def research():
     return {"findings": len(fl), "latest": fl[-6:][::-1], "open_items": q[:8], "trials": trials, "last_log": log[-1] if log else ""}
 
 
+STRATS = [
+    {"key": "stock_short_rich", "name": "P1f · IV-rich stock straddles", "side": "short", "since": "2026-09-30", "cadence": "monthly",
+     "rule": "On the first session after each monthly stock expiry, rank the 50 most liquid F&O stocks by log(1-year realized vol / ATM implied vol). Sell a 1-lot ATM straddle on each stock in the richest fifth; close at 15:28 on the session before the next expiry.",
+     "evidence": "2016–24 backtest Sharpe 1.31, positive 8 of 8 years; survives 2× costs, next-day entry, earlier exit and notional sizing (F43, F47). Deflated Sharpe 0.84.",
+     "risk": "Crash months: Jun-2020 −109% of premium; sector clustering (pharma)."},
+    {"key": "strangle1sd", "name": "P1 · expiry-eve 1σ strangle", "side": "short", "since": "2026-10-05", "cadence": "weekly (NIFTY Tue, SENSEX Thu)",
+     "rule": "At 15:28 on the session before each weekly expiry, sell the call and put one expected-move (1σ) away from the forward; hold to the official settlement.",
+     "evidence": "NIFTY 2016–24 Sharpe 0.56; positive every year since 2021 (F18, F32).",
+     "risk": "Gap days through a strike; a forward test this short is low-power (F49)."},
+    {"key": "calmVIX_strangle1sd", "name": "P1d · same strangle, only when VIX is calm", "side": "short", "since": "2026-10-05", "cadence": "weekly",
+     "rule": "The P1 strangle trades whose entry had India VIX at or below the 80th percentile of its prior 250 closes.",
+     "evidence": "NIFTY Sharpe 1.11, 7 of 9 years, max drawdown −5.8%; a plateau across nearby settings (F38, F41).",
+     "risk": "Best candidate for a conclusive forward result, but needs about 120 trades (F49)."},
+    {"key": "straddle_rich", "name": "P1 · expiry-eve rich straddle", "side": "short", "since": "2026-10-05", "cadence": "weekly, when rich",
+     "rule": "On the session before expiry, sell the ATM straddle only when the frozen HAR volatility forecast says options are priced rich (s1 < 0).",
+     "evidence": "Pooled with the strangle in the registered P1 test.", "risk": "Unhedged gamma on expiry day."},
+    {"key": "sensex_n3_strangle", "name": "P1e · SENSEX 3-session strangle", "side": "short", "since": "2026-10-05", "cadence": "weekly (Mon for Thu expiry)",
+     "rule": "Three sessions before the SENSEX weekly expiry, sell a 1σ strangle and hold to settlement; the VIX state is logged so all and calm entries are judged separately.",
+     "evidence": "SENSEX 2023-05 → 2024-12: Sharpe 0.84 for all entries, 0.03 for calm ones (F40).", "risk": "Short history; very low forward power (F49)."},
+    {"key": "weekend_long", "name": "P1b · SENSEX weekend straddle", "side": "long", "since": "2026-10-01", "cadence": "weekly (SENSEX expiry day)",
+     "rule": "On SENSEX expiry day, buy the next weekly ATM straddle; sell it at 15:28 two sessions later, holding across the weekend.",
+     "evidence": "The NIFTY/BANKNIFTY version scored Sharpe 0.92/0.95 (F26), but the SENSEX version lost ₹1,349 a trade in-sample (F50).",
+     "risk": "Low prior: expected to lose; kept as registered."},
+]
+NAMES = {s["key"]: s["name"] for s in STRATS}
+
+
+def _f(x):
+    try:
+        x = float(x)
+        return x if np.isfinite(x) else None
+    except (TypeError, ValueError):
+        return None
+
+
+def checklist(v, sym, E, ctx, legs):
+    k = sorted(legs.strike.unique())
+    vix, q80, calm = _f(ctx.get("vix")), _f(ctx.get("vix_q80")), str(ctx.get("vix_calm")) == "True"
+    F, w, iv = _f(ctx.get("F")), _f(ctx.get("w")), _f(ctx.get("atm_iv"))
+    vix_line = (f"India VIX {vix:.2f} vs its 80th percentile {q80:.2f} → {'calm: also counts in P1d' if calm else 'not calm: P1 only'}"
+                if vix is not None and q80 is not None else None)
+    if v == "stock_short_rich":
+        r = legs.iloc[0]
+        return [f"First session of the new monthly cycle (expiry {E})",
+                f"Implied vol {_f(r.get('iv')) or 0:.1%} vs 1-year realized {_f(r.get('hv')) or 0:.1%} → s = {_f(r.get('s')) or 0:+.3f}",
+                "In the richest fifth of the 50 most liquid stocks → sell the ATM straddle",
+                f"ATM strike {k[0]:,.0f} = listed strike nearest the futures price {_f(r.get('F')) or 0:,.2f}"]
+    if v in ("strangle1sd", "sensex_n3_strangle"):
+        out = [f"{'Session before' if v == 'strangle1sd' else 'Three sessions before'} the {sym} expiry of {E}",
+               f"Forward {F:,.1f}, one expected move ±{w:,.1f} (ATM IV {iv:.1%}) → call {k[-1]:,.0f}, put {k[0]:,.0f}" if F and w and iv else None,
+               vix_line, "Hold to the official settlement"]
+        return [x for x in out if x]
+    if v == "straddle_rich":
+        s1 = _f(ctx.get("s1"))
+        return [f"Session before the {sym} expiry of {E}",
+                f"Richness s1 = {s1:+.3f} < 0 → options priced above the HAR forecast" if s1 is not None else "Richness check passed",
+                f"Sell the ATM straddle at {k[0]:,.0f}", "Hold to the official settlement"]
+    if v == "weekend_long":
+        return [f"{sym} expiry day → buy the next weekly ATM straddle (expiry {E})",
+                f"ATM strike {k[0]:,.0f} nearest the forward {F:,.1f}; ATM IV {iv:.1%}" if F and iv else f"ATM strike {k[0]:,.0f}",
+                "Exit at 15:28 two sessions later", "Caution: the SENSEX version lost money in-sample (F50)"]
+    return []
+
+
+def trades(L, op):
+    if L.empty or "variant" not in L:
+        return []
+    D = pd.read_csv(R / "paper/decisions.csv") if (R / "paper/decisions.csv").exists() else pd.DataFrame()
+    marks = op.set_index(["variant", "symbol", "expiry", "strike", "opt"])[["mark", "unrealized"]] if len(op) else None
+    out = []
+    for (v, sym, E, d0), g in L.groupby(["variant", "symbol", "expiry", "entry_date"]):
+        E, d0 = str(E)[:10], str(d0)[:10]
+        dsym = "STOCKS" if v == "stock_short_rich" else sym
+        ctx = {}
+        if len(D):
+            m = D[(D.date.astype(str) == d0) & (D.symbol == dsym) & (D.expiry.astype(str).str[:10] == E)
+                  & D.action.astype(str).str.startswith(v)]
+            ctx = m.iloc[-1].to_dict() if len(m) else {}
+        legs, closed = [], (g.status == "closed").all()
+        for r in g.itertuples():
+            mk = None
+            if marks is not None and r.status == "open":
+                try:
+                    mk = _f(marks.loc[(v, sym, r.expiry, r.strike, r.opt), "mark"])
+                except KeyError:
+                    pass
+            legs.append({"opt": r.opt, "strike": float(r.strike), "qty": float(r.qty), "entry": float(r.entry_mark),
+                         "mark": mk, "exit": _f(getattr(r, "exit_mark", None)) or _f(getattr(r, "intrinsic", None))})
+        exit_date = str(g.exit_date.iloc[0])[:10] if "exit_date" in g and pd.notna(g.exit_date.iloc[0]) else None
+        pnl = float(g.pnl.sum()) if closed and "pnl" in g else (
+            float(op[(op.variant == v) & (op.symbol == sym) & (op.expiry.astype(str).str[:10] == E)].unrealized.sum()) if len(op) else None)
+        out.append({"variant": v, "name": NAMES.get(v, v), "symbol": sym, "expiry": E, "entry_date": d0, "entry_time": "15:28",
+                    "exit_plan": f"{exit_date} 15:28 (square-off)" if exit_date else f"{E} close (settlement)",
+                    "exit_date": exit_date or E, "status": "closed" if closed else "open", "legs": legs,
+                    "premium": float((g.entry_mark * g.qty).sum()), "costs_in": float((g.fees + g.slip).sum()), "pnl": pnl,
+                    "checklist": checklist(v, sym, E, ctx, g), "eligible": _f(ctx.get("eligible")),
+                    "signals": {k: _f(g.iloc[0].get(k)) for k in ("iv", "hv", "s", "F")} if v == "stock_short_rich" else
+                               {k: (_f(ctx.get(k)) if k != "vix_calm" else str(ctx.get(k)) == "True")
+                                for k in ("spot", "F", "w", "atm_iv", "tau_sessions", "s1", "vix", "vix_q80", "vix_calm") if k in ctx}})
+    return sorted(out, key=lambda t: (t["entry_date"], t["variant"], t["symbol"]), reverse=True)
+
+
+def daily_pnl(nav):
+    if nav.empty:
+        return []
+    real = nav.realized.fillna(0) if "realized" in nav else 0.0  # the column appears with the first closed trade
+    t = nav.assign(eq=nav.unrealized.fillna(0) + real).pivot_table(index="date", columns="variant", values="eq", aggfunc="sum").fillna(0)
+    tot = t.sum(axis=1)
+    return [{"date": d, "equity": float(tot[d]), "day": float(tot[d] - (tot.iloc[i - 1] if i else 0)),
+             "by_variant": {k: float(v) for k, v in t.loc[d].items()}} for i, d in enumerate(tot.index)]
+
+
+def counts(tr):
+    if not tr:
+        return {}
+    df = pd.DataFrame(tr)
+    e = pd.to_datetime(df.entry_date)
+    x = pd.to_datetime(df[df.status == "closed"].exit_date)
+    f = lambda s, fmt: {k: int(v) for k, v in s.dt.strftime(fmt).value_counts().sort_index().items()}
+    return {"entries_by_day": f(e, "%Y-%m-%d"), "entries_by_week": f(e, "%G-W%V"), "entries_by_month": f(e, "%Y-%m"),
+            "exits_by_day": f(x, "%Y-%m-%d") if len(x) else {}}
+
+
 if __name__ == "__main__":
     inst = {e: paper.instruments(e) for e in ("NSE", "BSE")}
     allo = pd.concat([i[i.segment.isin(["NSE_FO", "BSE_FO"]) & i.instrument_type.isin(["CE", "PE"])] for i in inst.values()])
@@ -164,8 +288,10 @@ if __name__ == "__main__":
     pos = [] if op.empty else op[["variant", "symbol", "expiry", "strike", "opt", "qty", "entry_mark", "mark", "unrealized", "entry_date", "exit_date"]] \
         .assign(expiry=lambda x: x.expiry.astype(str), entry_date=lambda x: x.entry_date.astype(str), exit_date=lambda x: x.exit_date.astype(str)) \
         .replace({np.nan: None}).to_dict("records")
+    tr = trades(L, op)
     out = {"generated": f"{dt.datetime.now():%Y-%m-%d %H:%M}", "mark_day": str(day), "health": health(), "book": book,
            "positions": pos, "nav": nav.replace({np.nan: None}).to_dict("records"), "scoreboard": scoreboard(L),
-           "schedule": schedule(L, inst), "spreads": spreads(), "research": research()}
+           "schedule": schedule(L, inst), "spreads": spreads(), "research": research(), "strategies": STRATS,
+           "trades": tr, "daily": daily_pnl(nav), "counts": counts(tr)}
     (R / "dashboard.json").write_text(json.dumps(clean(out)))
     print("dashboard.json:", {k: (len(v) if isinstance(v, list) else ("ok" if v else None)) for k, v in out.items()})
