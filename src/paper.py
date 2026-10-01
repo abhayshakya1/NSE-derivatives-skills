@@ -177,7 +177,37 @@ def enter(day):
     PAPER.mkdir(parents=True, exist_ok=True)
     close_early(day, allo)
     append(rows, notes)
+    try:  # daily book mark-to-market; must never cost an entry
+        print(mtm(day, allo).round(0).to_string())
+    except Exception as e:
+        print("mtm failed:", type(e).__name__, e)
     return allo
+
+
+def mtm(day, allo, write=True):
+    """Per variant: unrealized P&L of open legs at `day`'s 15:28 marks (entry costs paid, exit costs not yet) and realized
+    P&L to date -> runs/paper/nav.csv (one row per variant per day, rewritten if the day is re-run)."""
+    if not LEDGER.exists():
+        return pd.DataFrame()
+    L = pd.read_csv(LEDGER)
+    op = L[L.status == "open"].copy()
+    px = []
+    for r in op.itertuples():
+        o = allo[(allo.underlying_symbol == r.symbol) & (allo.expiry.astype(str) == str(r.expiry)[:10])
+                 & (allo.strike_price == r.strike) & (allo.instrument_type == r.opt)]
+        px.append(mark(o.instrument_key.iloc[0], day) if len(o) else np.nan)
+    op["mark"] = px
+    op["unreal"] = op.qty * (op.mark - op.entry_mark) - op.fees - op.slip
+    g = op.groupby("variant")
+    nav = pd.DataFrame({"open_legs": g.size(), "unmarked": g.mark.apply(lambda m: int(m.isna().sum())), "unrealized": g.unreal.sum()})
+    if "pnl" in L:
+        nav = nav.join(L[L.status == "closed"].groupby("variant").pnl.sum().rename("realized"), how="outer")
+    nav = nav.fillna(0).reset_index(names="variant").assign(date=str(day))
+    if write:
+        f = PAPER / "nav.csv"
+        old = pd.read_csv(f) if f.exists() else pd.DataFrame(columns=nav.columns)
+        pd.concat([old[old.date.astype(str) != str(day)], nav], ignore_index=True).to_csv(f, index=False)
+    return nav
 
 
 def append(rows, notes):
