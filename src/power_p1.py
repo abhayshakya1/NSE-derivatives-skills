@@ -24,12 +24,33 @@ def power(x, N, sims=20000):
     return float(np.mean((m > 0) & (m / sd * np.sqrt(N) > 1.5)))
 
 
+def rich_trades(sym, since="2019-02-01"):
+    """P1 straddle_rich reference: E-1 short ATM straddle iff s1 = log(HAR h=1 forecast / implied variance) < 0 (H4d;
+    walk-forward HAR is the honest in-sample analog of the frozen forward model)."""
+    import har, strat_baselines as sb
+    from strat_h4c_ironfly import last_sessions
+    atm = pd.read_parquet(lib.ROOT / "data/processed/atm.parquet")
+    s = last_sessions(sym).merge(atm.loc[atm.symbol == sym, ["date", "expiry", "tau"]], on=["date", "expiry"])
+    s = s[(s.date >= since) & (s.expiry < lib.HOLDOUT)]
+    s["s1"] = np.log(har.forecast(sym, 1).fcst.reindex(s.date).to_numpy() / (s.atm_iv ** 2 * s.tau))
+    rich = s[s.s1 < 0].reset_index(drop=True)
+    legs = sb.legs_for(rich[["date", "expiry", "strike"]], rich.expiry.values, -1, lib.LOT[sym], sym)
+    return bt.run(legs, f"ref_rich_{sym}", CAPITAL, log=False)[2].to_numpy()
+
+
 def export(path=lib.ROOT / "runs/paper/backtest_ref.json"):
     """Reference per-trade backtest P&L for paper.consistency(); P1f per cycle as net return on premium (S2, F43)."""
     import json
     ref = {"strangle1sd|NIFTY": trades("NIFTY", 1), "strangle1sd|SENSEX": trades("SENSEX", 1),
            "calmVIX_strangle1sd|NIFTY": trades("NIFTY", 1, True), "calmVIX_strangle1sd|SENSEX": trades("SENSEX", 1, True),
            "sensex_n3_strangle|SENSEX": trades("SENSEX", 3), "calmVIX_sensex_n3_strangle|SENSEX": trades("SENSEX", 3, True)}
+    for sym in ("NIFTY", "SENSEX"):
+        try:
+            x = ref[f"straddle_rich|{sym}"] = rich_trades(sym)
+            print(f"straddle_rich {sym}: {len(x)} trades, mean ₹{x.mean():,.0f}, sd ₹{x.std():,.0f}, "
+                  f"26-week power {power(x, 13):.0%} (≈13 rich weeks), no-edge pass {power(x - x.mean(), 13):.0%}")
+        except Exception as e:
+            print("straddle_rich", sym, "reference failed:", type(e).__name__, e)
     from c1_rerun import catalog  # P1b weekend_long = the H4h n=5 -> +2 sessions long straddle on SENSEX
     ref["weekend_long|SENSEX"] = bt.run(catalog("SENSEX")["H4h_long_straddle_n5to3_SENSEX"], "ref_weekend_long", CAPITAL,
                                         log=False)[2].to_numpy()
