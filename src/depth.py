@@ -102,5 +102,23 @@ def analyze():
     print("half-spread by hour (NIFTY):", d[d.symbol == "NIFTY"].groupby("hour").half.median().round(3).to_dict())
 
 
+def stocks():
+    """Stock-option half-spreads (% of mid) vs the registered P1f/S2 slippage of 1.5% of premium per side."""
+    d = pd.concat(pd.read_parquet(f) for f in sorted(OUT.glob("*.parquet")))
+    d = d[~d.symbol.isin([p[0] for p in PLAN]) & (d.bid > 0) & (d.ask >= d.bid)].copy()
+    d["half_pct"] = (d.ask - d.bid) / (d.ask + d.bid) * 100
+    mid = d.groupby("symbol").strike.transform(lambda s: np.sort(s.unique())[s.nunique() // 2])  # sampled ATM±1 -> middle = ATM
+    d["mny"] = np.where(d.strike == mid, "ATM", np.where((d.opt == "CE") == (d.strike > mid), "OTM", "ITM"))
+    d["hour"] = d.ts.dt.strftime("%H")
+    q = lambda s: pd.Series({"n": len(s), "median": s.median(), "p75": s.quantile(.75), "p90": s.quantile(.9), "<=1.5%": (s <= 1.5).mean()})
+    print(f"{len(d)} stock quotes, {d.symbol.nunique()} names, {d.ts.nunique()} snapshots, {d.ts.min()} -> {d.ts.max()}")
+    print("all:", q(d.half_pct).round(3).to_dict())
+    print("by moneyness:\n", d.groupby("mny").half_pct.apply(q).unstack().round(3).to_string())
+    print("by hour (median):", d.groupby("hour").half_pct.median().round(2).to_dict())
+    by = d.groupby("symbol").half_pct.median().sort_values()
+    print("widest names (median):", by.tail(8).round(2).to_dict())
+    print("names with median > 1.5%:", int((by > 1.5).sum()), "of", len(by))
+
+
 if __name__ == "__main__":
-    {"run": run, "analyze": analyze}[sys.argv[1]]()
+    {"run": run, "analyze": analyze, "stocks": stocks}[sys.argv[1]]()
