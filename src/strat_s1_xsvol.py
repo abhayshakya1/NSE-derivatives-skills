@@ -29,14 +29,18 @@ def load(cut=lib.HOLDOUT):
 
 def hv(fut):
     """Annualized std of the 252 prior daily same-contract front-futures log returns (>= 200 obs); rows = sessions."""
+    return front_returns(fut).rolling(252, min_periods=200).std() * np.sqrt(252)
+
+
+def front_returns(fut):
+    """Daily same-contract front-futures log returns (date x symbol); |r| >= 25% dropped as corporate actions."""
     f = fut[["date", "symbol", "expiry", "close"]]
     front = f[f.expiry > f.date].sort_values("expiry").groupby(["symbol", "date"], as_index=False).first()
     ses = pd.DatetimeIndex(np.sort(f.date.unique()))
     front["nxt"] = front.date.map(pd.Series(ses[1:], index=ses[:-1]))
     m = front.merge(f.rename(columns={"date": "nxt", "close": "c1"}), on=["symbol", "expiry", "nxt"])
     m["r"] = np.log(m.c1 / m.close)
-    r = m[m.r.abs() < 0.25].pivot(index="nxt", columns="symbol", values="r")
-    return r.rolling(252, min_periods=200).std() * np.sqrt(252)
+    return m[m.r.abs() < 0.25].pivot(index="nxt", columns="symbol", values="r")
 
 
 def cycles(opt, exit_k=1):
