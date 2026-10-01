@@ -39,23 +39,24 @@ def hv(fut):
     return r.rolling(252, min_periods=200).std() * np.sqrt(252)
 
 
-def cycles(opt):
+def cycles(opt, exit_k=1):
+    """(prev2, prev, E, entry t0, next session t1, exit = k-th session before expiry E)."""
     exps = pd.DatetimeIndex(np.sort(opt.expiry.unique()))
     ses = pd.DatetimeIndex(np.sort(opt.date.unique()))
     for prev2, prev, E in zip(exps[:-2], exps[1:-1], exps[2:]):
         inside = ses[(ses > prev) & (ses < E)]
-        if len(inside) >= 5:
-            yield prev2, prev, E, inside[0], inside[1], inside[-1]
+        if len(inside) >= 4 + exit_k:
+            yield prev2, prev, E, inside[0], inside[1], inside[-exit_k]
 
 
-def select(fut, opt, H, spec=(("long", (4,), 1), ("short", (0,), -1))):
-    """Straddle legs per cycle: spec = (side, quintiles of s, sign) among the top-TOP liquid names whose ATM legs both
-    traded at t0; each side deploys BOOK/2 of premium split equally across its names."""
+def select(fut, opt, H, spec=(("long", (4,), 1), ("short", (0,), -1)), top=TOP, exit_k=1, sizing="premium"):
+    """Straddle legs per cycle: spec = (side, quintiles of s, sign) among the `top` liquid names whose ATM legs both
+    traded at t0; each side deploys BOOK/2 of premium, split equally by premium (default) or by notional (S2b)."""
     picks, info = [], []
-    for prev2, prev, E, t0, t1, tx in cycles(opt):
+    for prev2, prev, E, t0, t1, tx in cycles(opt, exit_k):
         if t0 not in H.index:
             continue
-        liq = opt[(opt.date > prev2) & (opt.date <= prev)].groupby("symbol").contracts.sum().nlargest(TOP).index
+        liq = opt[(opt.date > prev2) & (opt.date <= prev)].groupby("symbol").contracts.sum().nlargest(top).index
         F = fut[(fut.date == t0) & (fut.expiry == E)].set_index("symbol").close
         o = opt[(opt.date == t0) & (opt.expiry == E) & opt.symbol.isin(liq) & opt.symbol.isin(F.index)].copy()
         if o.empty:
@@ -77,8 +78,9 @@ def select(fut, opt, H, spec=(("long", (4,), 1), ("short", (0,), -1))):
         info.append(c.assign(cycle=E))
         for side, qs, sign in spec:
             g = c[c.q.isin(qs)]
+            k = BOOK / 2 / ((g.ce + g.pe) / g.F).sum()  # notional sizing: qty = k / F, same total premium per side
             for sym, r in g.iterrows():
-                qty = sign * BOOK / 2 / len(g) / (r.ce + r.pe)
+                qty = sign * (BOOK / 2 / len(g) / (r.ce + r.pe) if sizing == "premium" else k / r.F)
                 picks += [dict(side=side, symbol=sym, expiry=E, strike=r.strike, opt=o_, qty=qty, F=r.F, t0=t0, t1=t1, tx=tx)
                           for o_ in ("CE", "PE")]
     P = pd.DataFrame(picks)
