@@ -24,7 +24,22 @@ def power(x, N, sims=20000):
     return float(np.mean((m > 0) & (m / sd * np.sqrt(N) > 1.5)))
 
 
+def export(path=lib.ROOT / "runs/paper/backtest_ref.json"):
+    """Reference per-trade backtest P&L for paper.consistency(); P1f per cycle as net return on premium (S2, F43)."""
+    import json
+    ref = {"strangle1sd|NIFTY": trades("NIFTY", 1), "strangle1sd|SENSEX": trades("SENSEX", 1),
+           "calmVIX_strangle1sd|NIFTY": trades("NIFTY", 1, True), "calmVIX_strangle1sd|SENSEX": trades("SENSEX", 1, True),
+           "sensex_n3_strangle|SENSEX": trades("SENSEX", 3), "calmVIX_sensex_n3_strangle|SENSEX": trades("SENSEX", 3, True)}
+    cyc = json.loads((lib.ROOT / "runs/s2_report.json").read_text())["cycles"]
+    ref["stock_short_rich|cycle"] = [c["short_q1"] for c in cyc if c["short_q1"] is not None]
+    path.write_text(json.dumps({k: [float(v) for v in x] for k, x in ref.items()}))
+    print({k: len(v) for k, v in ref.items()})
+
+
 if __name__ == "__main__":
+    import sys
+    if sys.argv[1:] == ["export"]:
+        export(); sys.exit()
     rows = []
     for label, sym, n, calm, N in (("P1 strangle1sd NIFTY", "NIFTY", 1, False, 26), ("P1d calm subset NIFTY", "NIFTY", 1, True, 21),
                                    ("P1 strangle1sd SENSEX", "SENSEX", 1, False, 26), ("P1e SENSEX n=3 all", "SENSEX", 3, False, 26),

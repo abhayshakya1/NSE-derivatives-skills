@@ -342,10 +342,34 @@ def report():
         n, m, sd = len(g), g.pnl.mean(), g.pnl.std()
         t = m / sd * np.sqrt(n) if n > 1 and sd > 0 else np.nan
         lines.append(f"- **{key}**: {n} trades, total ₹{g.pnl.sum():,.0f}, mean ₹{m:,.0f}, t {t:.2f}, hit {np.mean(g.pnl > 0):.0%}")
+    lines += consistency(c, trades)
     lines += ["", "Open positions:", L[L.status == "open"][["variant", "symbol", "expiry", "strike", "opt", "qty", "entry_mark"]].to_string(index=False),
               "", "Last 10 settled trades:", trades.tail(10).to_string(index=False)]
     (PAPER / "report.md").write_text("\n".join(lines))
     print("\n".join(lines))
+
+
+def consistency(c, trades):
+    """F49 amendment: forward mean vs the 5–95% band of the backtest mean for the same trade count
+    (runs/paper/backtest_ref.json, written by power_p1.py export). P1f is compared per cycle, as return on premium."""
+    f = lib.ROOT / "runs/paper/backtest_ref.json"
+    if not f.exists() or trades.empty:
+        return []
+    ref, rng = json.loads(f.read_text()), np.random.default_rng(0)
+    obs = {f"{v}|{s}": g.pnl.to_numpy() for (v, s), g in trades[trades.variant != "stock_short_rich"].groupby(["variant", "symbol"])}
+    st = c[c.variant == "stock_short_rich"]
+    if len(st):
+        cyc = st.assign(prem=st.entry_mark * st.qty.abs()).groupby("expiry")[["pnl", "prem"]].sum()
+        obs["stock_short_rich|cycle"] = (cyc.pnl / cyc.prem).to_numpy()
+    out = ["", "Consistency vs backtest (forward mean vs the backtest's 5–95% band for the same n; F49):"]
+    for k, x in obs.items():
+        if k not in ref or not len(x):
+            continue
+        lo, hi = np.percentile(rng.choice(np.asarray(ref[k]), (4000, len(x))).mean(1), [5, 95])
+        fmt = (lambda v: f"{v:+.1%}") if k.endswith("|cycle") else (lambda v: f"₹{v:,.0f}")
+        flag = "BELOW band: check for bugs or a regime change" if x.mean() < lo else ("above band" if x.mean() > hi else "within band")
+        out.append(f"- {k}: n={len(x)}, mean {fmt(x.mean())} vs [{fmt(lo)}, {fmt(hi)}] → {flag}")
+    return out
 
 
 if __name__ == "__main__":
