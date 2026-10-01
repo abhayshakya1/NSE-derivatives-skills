@@ -9,7 +9,7 @@ expiry, held to settlement, VIX state logged (P1e, from 2026-10-05); stock_short
 each NSE monthly stock expiry, short 1-lot ATM straddles on the IV-rich quintile of log(HV/IV) among the top-50 liquid
 stocks, closed at 15:28 on the session before the next expiry (P1f, from the 30-Sep-2026 cycle).
 PAPER ONLY: market data via the read-only upstox client; nothing here can place an order."""
-import sys, gzip, json, datetime as dt
+import sys, gzip, json, time, datetime as dt
 import numpy as np, pandas as pd, requests
 import upstox, lib, har
 
@@ -26,8 +26,15 @@ STOCK_SLIP = 0.015  # P1f slippage: 1.5% of premium per leg per side (registered
 
 
 def instruments(exch):
-    r = requests.get(f"https://assets.upstox.com/market-quote/instruments/exchange/{exch}.json.gz", timeout=60)
-    return pd.DataFrame(json.loads(gzip.decompress(r.content)))
+    for attempt in range(4):  # a transient SSL/network error must not cost a day's entries
+        try:
+            r = requests.get(f"https://assets.upstox.com/market-quote/instruments/exchange/{exch}.json.gz", timeout=60)
+            r.raise_for_status()
+            return pd.DataFrame(json.loads(gzip.decompress(r.content)))
+        except (requests.RequestException, OSError, ValueError):
+            if attempt == 3:
+                raise
+            time.sleep(15 * (attempt + 1))
 
 
 def next_session(day, step=1):

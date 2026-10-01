@@ -35,7 +35,12 @@ def get(path, auth=False, **params):
             raise RuntimeError("no UPSTOX_ACCESS_TOKEN in .env")
         headers["Authorization"] = f"Bearer {tok}"
     for attempt in range(5):
-        r = _s.get(BASE + path, params=params, headers=headers, timeout=30)
+        try:
+            r = _s.get(BASE + path, params=params, headers=headers, timeout=30)
+        except (requests.ConnectionError, requests.Timeout):  # incl. transient SSL errors (seen 2026-10-01)
+            if attempt == 4:
+                raise
+            time.sleep(2 ** attempt); continue
         if r.status_code == 429 or r.status_code >= 500:
             time.sleep(2 ** attempt); continue
         r.raise_for_status()
