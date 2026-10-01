@@ -87,7 +87,8 @@ def select(fut, opt, H, spec=(("long", (4,), 1), ("short", (0,), -1))):
 
 
 def backtest(P, opt, slip_mult=1.0, lag=False):
-    """Daily MTM P&L per leg on bhavcopy closes; untraded entry(lag)/exit legs are marked at NSE settle if > 0."""
+    """Daily MTM P&L per leg on bhavcopy closes; untraded entry (lag or wing) / exit legs are marked at NSE settle if > 0.
+    Legs with wing=True (R1 iron-fly wings) pay the wider far-OTM slippage."""
     ses = pd.DatetimeIndex(np.sort(opt.date.unique()))
     sub = opt[opt.symbol.isin(P.symbol.unique()) & opt.expiry.isin(P.expiry.unique())].set_index(KEY + ["date"]).sort_index()
     sub = sub[~sub.index.duplicated()]
@@ -96,12 +97,14 @@ def backtest(P, opt, slip_mult=1.0, lag=False):
         start = r.t1 if lag else r.t0
         g = sub.loc[(r.symbol, r.expiry, r.strike, r.opt)].reindex(ses[(ses >= start) & (ses <= r.tx)]).ffill()
         mark = g.close.copy()
-        for i in ([0, -1] if lag else [-1]):
+        wing = bool(getattr(r, "wing", False))
+        sl = slip_wing if wing else slip
+        for i in ([0, -1] if lag or wing else [-1]):
             if g.contracts.iloc[i] == 0 and g.settle.iloc[i] > 0:
                 mark.iloc[i] = g.settle.iloc[i]; at_settle += 1
         pnl = r.qty * mark.diff().fillna(0.0)
-        c0 = float(lib.fees(mark.iloc[0], r.qty) + slip(mark.iloc[0], slip_mult) * abs(r.qty))
-        c1 = float(lib.fees(mark.iloc[-1], -r.qty) + slip(mark.iloc[-1], slip_mult) * abs(r.qty))
+        c0 = float(lib.fees(mark.iloc[0], r.qty) + sl(mark.iloc[0], slip_mult) * abs(r.qty))
+        c1 = float(lib.fees(mark.iloc[-1], -r.qty) + sl(mark.iloc[-1], slip_mult) * abs(r.qty))
         gross += pnl.sum(); costs += c0 + c1
         pnl.iloc[0] -= c0; pnl.iloc[-1] -= c1
         daily.append(pnl); trades.append((r.expiry, r.symbol, r.side, pnl.sum()))
@@ -111,6 +114,10 @@ def backtest(P, opt, slip_mult=1.0, lag=False):
 
 def slip(px, mult):
     return np.maximum(lib.TICK / 2, SLIP * mult * np.asarray(px, float))
+
+
+def slip_wing(px, mult):  # R1: far-OTM stock options are wide -> max(₹0.10, 5% of premium) per side
+    return mult * np.maximum(0.10, 0.05 * np.asarray(px, float))
 
 
 if __name__ == "__main__":
