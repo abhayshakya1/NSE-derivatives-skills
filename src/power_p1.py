@@ -30,6 +30,12 @@ def export(path=lib.ROOT / "runs/paper/backtest_ref.json"):
     ref = {"strangle1sd|NIFTY": trades("NIFTY", 1), "strangle1sd|SENSEX": trades("SENSEX", 1),
            "calmVIX_strangle1sd|NIFTY": trades("NIFTY", 1, True), "calmVIX_strangle1sd|SENSEX": trades("SENSEX", 1, True),
            "sensex_n3_strangle|SENSEX": trades("SENSEX", 3), "calmVIX_sensex_n3_strangle|SENSEX": trades("SENSEX", 3, True)}
+    from c1_rerun import catalog  # P1b weekend_long = the H4h n=5 -> +2 sessions long straddle on SENSEX
+    ref["weekend_long|SENSEX"] = bt.run(catalog("SENSEX")["H4h_long_straddle_n5to3_SENSEX"], "ref_weekend_long", CAPITAL,
+                                        log=False)[2].to_numpy()
+    w = ref["weekend_long|SENSEX"]
+    print(f"P1b ref: {len(w)} trades, mean ₹{w.mean():,.0f}, sd ₹{w.std():,.0f}; 26-trade power {power(w, 26):.0%}, "
+          f"half edge {power(w - w.mean() / 2, 26):.0%}, no edge {power(w - w.mean(), 26):.0%}")
     cyc = json.loads((lib.ROOT / "runs/s2_report.json").read_text())["cycles"]
     ref["stock_short_rich|cycle"] = [c["short_q1"] for c in cyc if c["short_q1"] is not None]
     path.write_text(json.dumps({k: [float(v) for v in x] for k, x in ref.items()}))
