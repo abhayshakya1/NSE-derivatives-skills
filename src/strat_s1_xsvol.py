@@ -74,9 +74,11 @@ def atm(fut, opt, t0, E, syms=None):
     return c
 
 
-def select(fut, opt, H, spec=(("long", (4,), 1), ("short", (0,), -1)), top=TOP, exit_k=1, sizing="premium"):
+def select(fut, opt, H, spec=(("long", (4,), 1), ("short", (0,), -1)), top=TOP, exit_k=1, sizing="premium",
+           score=lambda c: np.log(c.hv / c.iv)):
     """Straddle legs per cycle: spec = (side, quintiles of s, sign) among the `top` liquid names whose ATM legs both
-    traded at t0; each side deploys BOOK/2 of premium, split equally by premium (default) or by notional (S2b)."""
+    traded at t0; each side deploys BOOK/2 of premium, split equally by premium (default) or by notional (S2b).
+    s = score(c) with H.loc[t0] in column `hv`: log(HV/IV) by default; S4 passes its own per-t0 panel and score."""
     picks, info = [], []
     for prev2, prev, E, t0, t1, tx in cycles(opt, exit_k):
         if t0 not in H.index:
@@ -86,7 +88,7 @@ def select(fut, opt, H, spec=(("long", (4,), 1), ("short", (0,), -1)), top=TOP, 
         if c is None:
             continue
         c["hv"] = H.loc[t0].reindex(c.index).to_numpy()
-        c["s"] = np.log(c.hv / c.iv)
+        c["s"] = score(c)
         c = c.dropna(subset=["s"])
         if len(c) < MIN_NAMES:
             continue
