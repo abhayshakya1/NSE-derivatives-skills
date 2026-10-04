@@ -65,6 +65,8 @@ def fetch(contracts, fn):
 
 
 def save_by_day(df, overwrite):
+    if df.empty:  # holiday / no bars at all: fetch() returns a frame without columns
+        print("no bars to save", flush=True); return
     out = ROOT / "data/raw/opt_tape"; out.mkdir(parents=True, exist_ok=True)
     t = df.ts.dt.time
     df = df[(t >= dt.time(9, 15)) & (t <= dt.time(15, 29))]
