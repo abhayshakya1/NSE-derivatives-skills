@@ -53,6 +53,27 @@ def cycles(opt, exit_k=1):
             yield prev2, prev, E, inside[0], inside[1], inside[-exit_k]
 
 
+def atm(fut, opt, t0, E, syms=None):
+    """ATM straddle of expiry E at t0 (strike nearest the same-expiry futures close, both legs traded), one row per
+    symbol: strike, F, ce, pe and the mean Black-76 IV of the two legs. None if no option rows."""
+    F = fut[(fut.date == t0) & (fut.expiry == E)].set_index("symbol").close
+    o = opt[(opt.date == t0) & (opt.expiry == E) & opt.symbol.isin(F.index)]
+    if syms is not None:
+        o = o[o.symbol.isin(syms)]
+    if o.empty:
+        return None
+    o = o.copy()
+    o["F"] = o.symbol.map(F).to_numpy()
+    k = o.loc[(o.strike - o.F).abs().groupby(o.symbol).idxmin(), ["symbol", "strike"]]
+    w = o.merge(k, on=["symbol", "strike"]).pivot_table(index=["symbol", "strike", "F"], columns="opt",
+                                                       values=["close", "contracts"]).dropna()
+    w = w[(w["contracts"]["CE"] > 0) & (w["contracts"]["PE"] > 0)]
+    c = pd.DataFrame({"ce": w["close"]["CE"], "pe": w["close"]["PE"]}).reset_index().set_index("symbol")
+    T = float(lib.tau(t0, E)[0])
+    c["iv"] = (lib.implied_vol(c.ce, c.F, c.strike, T, True) + lib.implied_vol(c.pe, c.F, c.strike, T, False)) / 2
+    return c
+
+
 def select(fut, opt, H, spec=(("long", (4,), 1), ("short", (0,), -1)), top=TOP, exit_k=1, sizing="premium"):
     """Straddle legs per cycle: spec = (side, quintiles of s, sign) among the `top` liquid names whose ATM legs both
     traded at t0; each side deploys BOOK/2 of premium, split equally by premium (default) or by notional (S2b)."""
@@ -61,18 +82,9 @@ def select(fut, opt, H, spec=(("long", (4,), 1), ("short", (0,), -1)), top=TOP, 
         if t0 not in H.index:
             continue
         liq = opt[(opt.date > prev2) & (opt.date <= prev)].groupby("symbol").contracts.sum().nlargest(top).index
-        F = fut[(fut.date == t0) & (fut.expiry == E)].set_index("symbol").close
-        o = opt[(opt.date == t0) & (opt.expiry == E) & opt.symbol.isin(liq) & opt.symbol.isin(F.index)].copy()
-        if o.empty:
+        c = atm(fut, opt, t0, E, liq)
+        if c is None:
             continue
-        o["F"] = o.symbol.map(F).to_numpy()
-        k = o.loc[(o.strike - o.F).abs().groupby(o.symbol).idxmin(), ["symbol", "strike"]]
-        w = o.merge(k, on=["symbol", "strike"]).pivot_table(index=["symbol", "strike", "F"], columns="opt",
-                                                           values=["close", "contracts"]).dropna()
-        w = w[(w["contracts"]["CE"] > 0) & (w["contracts"]["PE"] > 0)]
-        c = pd.DataFrame({"ce": w["close"]["CE"], "pe": w["close"]["PE"]}).reset_index().set_index("symbol")
-        T = float(lib.tau(t0, E)[0])
-        c["iv"] = (lib.implied_vol(c.ce, c.F, c.strike, T, True) + lib.implied_vol(c.pe, c.F, c.strike, T, False)) / 2
         c["hv"] = H.loc[t0].reindex(c.index).to_numpy()
         c["s"] = np.log(c.hv / c.iv)
         c = c.dropna(subset=["s"])
