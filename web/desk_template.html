@@ -135,7 +135,7 @@ ol.find { margin: 0; padding-left: 18px; display: grid; gap: 5px; font-size: 13p
   </header>
 
   <nav class="jump" aria-label="Sections">
-    <a href="#overview">Overview</a><a href="#open">Open trades</a><a href="#closed">Closed</a>
+    <a href="#overview">Overview</a><a href="#open">Open trades</a><a href="#stress">Stress</a><a href="#closed">Closed</a>
     <a href="#strategies">Strategies</a><a href="#schedule">Schedule</a><a href="#system">System</a><a href="#research">Research</a>
   </nav>
 
@@ -156,6 +156,12 @@ ol.find { margin: 0; padding-left: 18px; display: grid; gap: 5px; font-size: 13p
   <section class="panel span12" id="open" style="background: transparent; border: 0; padding: 0;">
     <div class="head"><h2>Open trades</h2><p class="sub">Every position with the rule that triggered it, its live value, and when it closes</p></div>
     <div class="cards" id="opencards"></div>
+  </section>
+
+  <section class="panel" id="stress">
+    <div class="head"><h2>Stress test</h2><p class="sub" id="stresssub"></p></div>
+    <div class="tbl"><table id="stresstbl"></table></div>
+    <p class="sub" id="stressnote"></p>
   </section>
 
   <section class="panel" id="closed">
@@ -247,6 +253,7 @@ function render() {
   equityChart(dl);
   activity();
   openCards(open);
+  stressPanel();
   closedTable(closed);
   strategies();
   schedule();
@@ -347,6 +354,24 @@ function openCards(open) {
       <div class="tb"><div><p class="lbl">${esc(t.symbol)} · expiry ${day(t.expiry)}</p>${legsTable(t)}</div>
       <div><p class="lbl">Why this entry</p><ul class="why">${t.checklist.map(x => `<li class="${/caution/i.test(x) ? "caution" : ""}">${esc(x)}</li>`).join("")}</ul>${sigChips(t.signals)}</div></div></article>`).join("");
   }).join("");
+}
+
+function stressPanel() {
+  const s = D.stress, sign = (v, u) => (v > 0 ? "+" : v < 0 ? "−" : "±") + Math.abs(Math.round(v * 100)) + u;
+  if (!s || s.error) {
+    $("stresstbl").innerHTML = ""; $("stresssub").textContent = "";
+    $("stressnote").textContent = s?.error ? "Stress test unavailable: " + s.error : "No open positions after today's settlements.";
+    return;
+  }
+  const mx = Math.max(1, ...s.pnl.flat().map(Math.abs));
+  $("stresssub").textContent = `What the open book would gain or lose in an instant shock · ${s.legs} legs repriced with Black-76`;
+  $("stresstbl").innerHTML = `<thead><tr><th>Every underlying</th>${s.vols.map(v => `<th class="n">IV ${sign(v, " pts")}</th>`).join("")}</tr></thead><tbody>${
+    s.moves.map((m, i) => `<tr><th>${sign(m, "%")}</th>${s.pnl[i].map(v =>
+      `<td class="n ${cls(v)}" style="background: color-mix(in srgb, var(${v < 0 ? "--loss" : "--gain"}) ${Math.round(Math.abs(v) / mx * 35)}%, transparent);">${inr(v, true)}</td>`).join("")}</tr>`).join("")}</tbody>`;
+  const w = s.worst, parts = Object.entries(w.by_variant).sort((a, b) => a[1] - b[1]).map(([k, v]) => `${VNAME[k] || k} ${inr(v, true)}`).join(", ");
+  $("stressnote").textContent = `Worst cell: every underlying ${sign(w.move, "%")} with IV ${sign(w.vol, " pts")} → ${inr(w.pnl, true)} (${parts}). ` +
+    `Assumes every index and stock moves by the same percentage at once, as in a crash, with no time passing; legs that settle today are left out.` +
+    (s.unpriced ? ` ${s.unpriced} leg(s) could not be repriced.` : "");
 }
 
 function closedTable(closed) {

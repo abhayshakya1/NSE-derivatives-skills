@@ -65,6 +65,39 @@ def positions(L, day, allo):
     return op
 
 
+MOVES = (-0.10, -0.05, -0.02, 0.0, 0.02, 0.05, 0.10)  # every underlying moves by the same % (stress convention: crash correlations → 1)
+VOLS = (-0.03, 0.0, 0.05, 0.10)  # every implied vol moves by the same number of points
+
+
+def stress(op, day, inst):
+    """Instant P&L of the open book under MOVES × VOLS: each leg repriced with Black-76 at the implied vol of its 15:28
+    mark (forward = the underlying's 15:28 mark: index spot, or the same-expiry stock future). Legs settling on `day`
+    carry no further risk and are left out."""
+    o = op[pd.to_datetime(op.expiry).dt.date > day].dropna(subset=["mark"]).copy() if len(op) else op
+    if o.empty:
+        return None
+    fut = inst["NSE"][(inst["NSE"].segment == "NSE_FO") & (inst["NSE"].instrument_type == "FUT")]
+    fexp = pd.to_datetime(fut.expiry, unit="ms").dt.date.astype(str)
+    E = o.expiry.astype(str).str[:10]
+    F = {}
+    for sym, e in set(zip(o.symbol, E)):
+        key = paper.UNDER[sym][0] if sym in paper.UNDER else next(iter(fut[(fut.underlying_symbol == sym) & (fexp == e)].instrument_key), None)
+        F[(sym, e)] = paper.mark(key, day) if key else np.nan
+    f = np.array([F[k] for k in zip(o.symbol, E)])
+    T = np.array([lib.tau(pd.Timestamp(day), pd.Timestamp(e))[0] for e in E])
+    K, call, q, mk = o.strike.to_numpy(float), (o.opt == "CE").to_numpy(), o.qty.to_numpy(float), o.mark.to_numpy(float)
+    iv = lib.implied_vol(mk, f, K, T, call)
+    base = lib.black76(f, K, T, iv, call)
+    pnl = lambda m, v: q * (lib.black76(f * (1 + m), K, T, np.maximum(iv + v, 0.01), call) - base)
+    grid = [[float(np.nansum(pnl(m, v))) for v in VOLS] for m in MOVES]
+    i, j = np.unravel_index(np.argmin(grid), (len(MOVES), len(VOLS)))
+    by = pd.Series(pnl(MOVES[i], VOLS[j])).groupby(o.variant.to_numpy()).sum()
+    ok = np.isfinite(iv)
+    return {"moves": MOVES, "vols": VOLS, "pnl": grid, "legs": int(ok.sum()), "unpriced": int((~ok).sum()),
+            "reprice_err": float(np.nanmax(np.abs(base - mk))) if ok.any() else None,
+            "worst": {"move": MOVES[i], "vol": VOLS[j], "pnl": grid[i][j], "by_variant": {k: float(v) for k, v in by.items()}}}
+
+
 def scoreboard(L):
     if "pnl" not in L or not (L.status == "closed").any():
         return []
@@ -289,7 +322,11 @@ if __name__ == "__main__":
         .assign(expiry=lambda x: x.expiry.astype(str), entry_date=lambda x: x.entry_date.astype(str), exit_date=lambda x: x.exit_date.astype(str)) \
         .replace({np.nan: None}).to_dict("records")
     tr = trades(L, op)
-    out = {"generated": f"{dt.datetime.now():%Y-%m-%d %H:%M}", "mark_day": str(day), "health": health(), "book": book,
+    try:
+        st = stress(op, day, inst)
+    except Exception as e:  # a market-data hiccup in the stress panel must not cost the whole page
+        st = {"error": str(e)[:160]}
+    out = {"stress": st,"generated": f"{dt.datetime.now():%Y-%m-%d %H:%M}", "mark_day": str(day), "health": health(), "book": book,
            "positions": pos, "nav": nav.replace({np.nan: None}).to_dict("records"), "scoreboard": scoreboard(L),
            "schedule": schedule(L, inst), "spreads": spreads(), "research": research(), "strategies": STRATS,
            "trades": tr, "daily": daily_pnl(nav), "counts": counts(tr)}
