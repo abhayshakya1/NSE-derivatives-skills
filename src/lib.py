@@ -141,6 +141,20 @@ def deflated_sharpe(daily, n_trials, sr_var=None):
     return float(ndtr((sr - sr0) * np.sqrt(n - 1) / denom))
 
 
+def ols_nw(y, X, lags=5):
+    """OLS with an intercept; returns (coefs, Newey-West HAC t-stats, R^2). X: 2-D array without the constant."""
+    X = np.column_stack([np.ones(len(X)), X])
+    b = np.linalg.lstsq(X, y, rcond=None)[0]
+    e = y - X @ b
+    Xe = X * e[:, None]
+    S = Xe.T @ Xe
+    for L in range(1, lags + 1):
+        G = Xe[L:].T @ Xe[:-L]
+        S += (1 - L / (lags + 1)) * (G + G.T)
+    XtXi = np.linalg.inv(X.T @ X)
+    return b, b / np.sqrt(np.diag(XtXi @ S @ XtXi)), 1 - e.var() / y.var()
+
+
 def summarize(daily_pnl, capital, trades=None):
     """daily_pnl: Series of rupee PnL indexed by session date (0 on flat days). trades: per-trade net PnL Series."""
     ret = daily_pnl / capital
