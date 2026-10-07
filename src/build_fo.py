@@ -86,10 +86,12 @@ if __name__ == "__main__":
         print(len(df), "rows", df.date.min().date(), "->", df.date.max().date(), df.symbol.nunique(), "symbols")
         print(df.groupby("inst").size().to_dict(), "| traded share of option rows:", round(float((df[df.inst == "OPT"].contracts > 0).mean()), 3))
         sys.exit()
-    files = sorted(RAW.glob("*.csv.zip"))
+    # optional: index RAW_DIR OUT_NAME (D1 pre-sample: data/raw/nse_fo_pre fo_index_pre); default = the daily fo_index
+    raw, name = (ROOT / sys.argv[2], sys.argv[3]) if sys.argv[1:2] == ["index"] and len(sys.argv) > 3 else (RAW, "fo_index")
+    files = sorted(raw.glob("*.csv.zip"))
     df = pd.concat(map(load, files), ignore_index=True)
     stem_dates = pd.to_datetime([f.name[:8] for f in files])
     assert set(df.date.dt.normalize().unique()) <= set(stem_dates), "date column disagrees with filename"
-    df.to_parquet(ROOT / "data/processed/fo_index.parquet")
+    df.to_parquet(ROOT / f"data/processed/{name}.parquet")
     print(len(df), "rows", df.date.min().date(), "->", df.date.max().date(), df.date.nunique(), "days")
     print(df.groupby(["symbol", "inst"]).size())

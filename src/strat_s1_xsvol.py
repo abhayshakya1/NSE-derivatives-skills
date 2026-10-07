@@ -110,7 +110,8 @@ def select(fut, opt, H, spec=(("long", (4,), 1), ("short", (0,), -1)), top=TOP, 
 
 def backtest(P, opt, slip_mult=1.0, lag=False):
     """Daily MTM P&L per leg on bhavcopy closes; untraded entry (lag or wing) / exit legs are marked at NSE settle if > 0.
-    Legs with wing=True (R1 iron-fly wings) pay the wider far-OTM slippage."""
+    Legs with wing=True (R1 iron-fly wings) pay the wider far-OTM slippage; idx=True (D1 index legs) the calibrated
+    index-option slippage."""
     ses = pd.DatetimeIndex(np.sort(opt.date.unique()))
     sub = opt[opt.symbol.isin(P.symbol.unique()) & opt.expiry.isin(P.expiry.unique())].set_index(KEY + ["date"]).sort_index()
     sub = sub[~sub.index.duplicated()]
@@ -120,7 +121,7 @@ def backtest(P, opt, slip_mult=1.0, lag=False):
         g = sub.loc[(r.symbol, r.expiry, r.strike, r.opt)].reindex(ses[(ses >= start) & (ses <= r.tx)]).ffill()
         mark = g.close.copy()
         wing = bool(getattr(r, "wing", False))
-        sl = slip_wing if wing else slip
+        sl = slip_wing if wing else lib.slippage if bool(getattr(r, "idx", False)) else slip  # D1: NIFTY legs
         for i in ([0, -1] if lag or wing else [-1]):
             if g.contracts.iloc[i] == 0 and g.settle.iloc[i] > 0:
                 mark.iloc[i] = g.settle.iloc[i]; at_settle += 1
