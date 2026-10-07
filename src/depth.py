@@ -115,6 +115,9 @@ def stocks():
     print("all:", q(d.half_pct).round(3).to_dict())
     print("by moneyness:\n", d.groupby("mny").half_pct.apply(q).unstack().round(3).to_string())
     print("by hour (median):", d.groupby("hour").half_pct.median().round(2).to_dict())
+    late = d[d.hour == "15"]
+    print("by session (median all / 15h):", {str(k): (round(v, 3), round(late[late.ts.dt.date == k].half_pct.median(), 3))
+                                              for k, v in d.groupby(d.ts.dt.date).half_pct.median().items()})
     by = d.groupby("symbol").half_pct.median().sort_values()
     print("widest names (median):", by.tail(8).round(2).to_dict())
     print("names with median > 1.5%:", int((by > 1.5).sum()), "of", len(by))
