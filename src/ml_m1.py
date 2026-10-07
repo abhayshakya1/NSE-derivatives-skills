@@ -33,8 +33,10 @@ def linear_walk(df, target, cols):
     return pd.concat(out)
 
 
-def log_trial(name, daily_ret, trades, notes):
-    days = bt.sessions()[(bt.sessions() >= daily_ret.index.min()) & (bt.sessions() <= daily_ret.index.max())]
+def log_trial(name, daily_ret, trades, notes, sessions=None):
+    """sessions: trading calendar to fill flat days (default bt.sessions(), which starts 2016; S2P passes its own)."""
+    ses = bt.sessions() if sessions is None else sessions
+    days = ses[(ses >= daily_ret.index.min()) & (ses <= daily_ret.index.max())]
     d = daily_ret.reindex(days, fill_value=0.0)
     res = lib.summarize(d, 1.0, trades)
     res.update(name=name, notes=notes, holdout=False, n_trials=bt._n_trials() + 1)

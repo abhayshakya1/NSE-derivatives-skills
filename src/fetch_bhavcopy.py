@@ -3,7 +3,7 @@
   data/raw/nse_idx/YYYYMMDD.csv     official index OHLC (closing value = final settlement price on expiry days)
   data/raw/nse_part/YYYYMMDD.csv    participant-wise OI (Client/DII/FII/Pro long/short, index & stock F&O)
 Idempotent: skips files already present; holidays return 404 and are logged to nse_fo/holidays.txt.
-Usage: python fetch_bhavcopy.py 2016-01-01 [2026-09-30]
+Usage: python fetch_bhavcopy.py 2016-01-01 [2026-09-30] [FO_DIR]  (FO_DIR: F&O zips only, into that dir; S2P pre-sample)
 """
 import sys, time, datetime as dt, pathlib, requests
 
@@ -37,14 +37,15 @@ def _get(s, u):
     return None
 
 
-def main(start, end):
-    for d_ in (OUT, IDX, PART): d_.mkdir(parents=True, exist_ok=True)
-    holidays = OUT / "holidays.txt"
+def main(start, end, out=OUT):
+    only_fo = out != OUT
+    for d_ in (out, IDX, PART): d_.mkdir(parents=True, exist_ok=True)
+    holidays = out / "holidays.txt"
     known = set(holidays.read_text().split()) if holidays.exists() else set()
     s = requests.Session(); s.headers.update(UA)
     d = start
     while d <= end:
-        f, fi = OUT / f"{d:%Y%m%d}.csv.zip", IDX / f"{d:%Y%m%d}.csv"
+        f, fi = out / f"{d:%Y%m%d}.csv.zip", IDX / f"{d:%Y%m%d}.csv"
         if d.weekday() < 5 and not f.exists() and str(d) not in known:
             r = _get(s, url(d))
             if r is None:
@@ -55,6 +56,8 @@ def main(start, end):
                 with holidays.open("a") as h: h.write(f"{d}\n")
             else:
                 print("status", r.status_code, d, flush=True)
+        if only_fo:
+            d += dt.timedelta(1); continue
         if f.exists() and not fi.exists():
             r = _get(s, idx_url(d))
             if r is not None and r.status_code == 200 and r.content.startswith(b"Index Name"):
@@ -75,4 +78,4 @@ if __name__ == "__main__":
     a = dt.date.fromisoformat(sys.argv[1])
     b = dt.date.fromisoformat(sys.argv[2]) if len(sys.argv) > 2 else dt.date.today() - dt.timedelta(1)
     assert url(dt.date(2016, 1, 4)).endswith("/2016/JAN/fo04JAN2016bhav.csv.zip"), url(dt.date(2016, 1, 4))
-    main(a, b)
+    main(a, b, ROOT / sys.argv[3] if len(sys.argv) > 3 else OUT)

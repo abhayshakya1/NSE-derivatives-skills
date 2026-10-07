@@ -12,6 +12,7 @@ def load(path, stock=False):
     with zipfile.ZipFile(path) as z:
         df = pd.read_csv(z.open(z.namelist()[0]))
     df.columns = df.columns.str.strip()
+    df = df.rename(columns={"OPTIONTYPE": "OPTION_TYP"})  # header name in early (2005-07) bhavcopies
     if "TckrSymb" in df:  # UDiFF, from 2024-07-08
         df = df[df.FinInstrmTp.isin(["STO", "STF"] if stock else ["IDO", "IDF"])]
         out = pd.DataFrame({"date": df.TradDt, "symbol": df.TckrSymb, "inst": df.FinInstrmTp.str[2].map({"O": "OPT", "F": "FUT"}),
@@ -21,8 +22,9 @@ def load(path, stock=False):
     else:
         df = df[df.INSTRUMENT.isin(["OPTSTK", "FUTSTK"] if stock else ["OPTIDX", "FUTIDX"])]
         out = pd.DataFrame({"date": df.TIMESTAMP, "symbol": df.SYMBOL, "inst": df.INSTRUMENT.str[:3],
-                            "expiry": df.EXPIRY_DT, "strike": df.STRIKE_PR, "opt": df.OPTION_TYP, "open": df.OPEN,
-                            "high": df.HIGH, "low": df.LOW, "close": df.CLOSE, "settle": df.SETTLE_PR,
+                            "expiry": df.EXPIRY_DT, "strike": df.STRIKE_PR,
+                            "opt": df.OPTION_TYP.replace({"CA": "CE", "PA": "PE"}),  # CA/PA: American, pre-2011
+                            "open": df.OPEN, "high": df.HIGH, "low": df.LOW, "close": df.CLOSE, "settle": df.SETTLE_PR,
                             "oi": df.OPEN_INT, "chg_oi": df.CHG_IN_OI, "contracts": df.CONTRACTS, "underlying": float("nan")})
     out["date"] = pd.to_datetime(out.date, format="mixed", dayfirst=False)
     out["expiry"] = pd.to_datetime(out.expiry, format="mixed")
@@ -75,11 +77,12 @@ if __name__ == "__main__":
     import sys
     if sys.argv[1:] == ["idx"]:
         build_index_daily(); build_participant(); sys.exit()
-    if sys.argv[1:] == ["stock"]:
+    if sys.argv[1:2] == ["stock"]:  # optional: stock RAW_DIR OUT_NAME (S2P pre-sample: data/raw/nse_fo_pre fo_stock_pre)
         from multiprocessing import Pool
+        raw, name = (ROOT / sys.argv[2], sys.argv[3]) if len(sys.argv) > 3 else (RAW, "fo_stock")
         with Pool(16) as pool:
-            df = pd.concat(pool.map(load_stock, sorted(RAW.glob("*.csv.zip"))), ignore_index=True)
-        df.to_parquet(ROOT / "data/processed/fo_stock.parquet")
+            df = pd.concat(pool.map(load_stock, sorted(raw.glob("*.csv.zip"))), ignore_index=True)
+        df.to_parquet(ROOT / f"data/processed/{name}.parquet")
         print(len(df), "rows", df.date.min().date(), "->", df.date.max().date(), df.symbol.nunique(), "symbols")
         print(df.groupby("inst").size().to_dict(), "| traded share of option rows:", round(float((df[df.inst == "OPT"].contracts > 0).mean()), 3))
         sys.exit()

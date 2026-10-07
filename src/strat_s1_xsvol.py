@@ -12,9 +12,11 @@ TOP, MIN_NAMES = 50, 25
 KEY = ["symbol", "expiry", "strike", "opt"]
 
 
-def load(cut=lib.HOLDOUT):
-    """Stock futures (close > 0) and options. cut=None is for the live paper trader only; research stays pre-holdout."""
-    d = pd.read_parquet(lib.ROOT / "data/processed/fo_stock.parquet")
+def load(cut=lib.HOLDOUT, files=("fo_stock",)):
+    """Stock futures (close > 0) and options. cut=None is for the live paper trader only; research stays pre-holdout.
+    files: data/processed parquet names, concatenated (S2P adds the 2005-15 "fo_stock_pre")."""
+    parts = [pd.read_parquet(lib.ROOT / f"data/processed/{f}.parquet") for f in files]
+    d = parts[0] if len(parts) == 1 else pd.concat(parts, ignore_index=True)
     # a holiday can move an expiry after listing (Jun 2023: 29th -> 28th), so one contract month carries two expiry
     # labels; relabel every row with the month's real expiry = the one that is also a trading session (months whose
     # expiry is still ahead keep their label)
