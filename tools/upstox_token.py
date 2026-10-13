@@ -10,13 +10,13 @@ this reduces the ritual to: run script, log in, done.
 Usage: python3 tools/upstox_token.py
 """
 import http.server
+import json
 import pathlib
 import subprocess
 import sys
 import urllib.parse
-import webbrowser
-
-import requests
+import urllib.error
+import urllib.request
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 ENV = next(p for p in (ROOT / ".env", ROOT.parent / ".env") if p.exists())
@@ -44,8 +44,8 @@ def main():
 
     auth_url = ("https://api.upstox.com/v2/login/authorization/dialog?response_type=code"
                 f"&client_id={key}&redirect_uri={urllib.parse.quote(REDIRECT, safe='')}")
-    print("Opening Upstox login (finish the login + 2FA in the browser)...")
-    webbrowser.open(auth_url)
+    print("Opening Upstox login in Chrome (finish the login + 2FA there)...")
+    subprocess.run(["open", "-a", "Google Chrome", auth_url])  # owner rule: login via Chrome only
 
     code = {}
 
@@ -64,12 +64,15 @@ def main():
         while not code.get("v"):
             srv.handle_request()
 
-    r = requests.post("https://api.upstox.com/v2/login/authorization/token",
-                      data={"code": code["v"], "client_id": key, "client_secret": secret,
-                            "redirect_uri": REDIRECT, "grant_type": "authorization_code"},
-                      headers={"Accept": "application/json"}, timeout=30)
-    r.raise_for_status()
-    token = r.json()["access_token"]
+    body = urllib.parse.urlencode({"code": code["v"], "client_id": key, "client_secret": secret,
+                                   "redirect_uri": REDIRECT, "grant_type": "authorization_code"}).encode()
+    req = urllib.request.Request("https://api.upstox.com/v2/login/authorization/token", data=body,
+                                 headers={"Accept": "application/json", "User-Agent": "Mozilla/5.0",
+                                          "Content-Type": "application/x-www-form-urlencoded"})
+    try:
+        token = json.load(urllib.request.urlopen(req, timeout=30))["access_token"]
+    except urllib.error.HTTPError as e:
+        sys.exit(f"token exchange failed {e.code}: {e.read().decode()[:300]}")
 
     # replace the first line whose key contains "token" (matches src/upstox.py's parser)
     out, done = [], False
@@ -92,11 +95,14 @@ def main():
                           input=remote_env.encode(), capture_output=True)
     print(push.stdout.decode().strip() or f"server push FAILED: {push.stderr.decode().strip()}")
 
-    q = requests.get("https://api.upstox.com/v3/market-quote/ltp",
-                     params={"instrument_key": "NSE_INDEX|Nifty 50"},
-                     headers={"Authorization": f"Bearer {token}", "Accept": "application/json"}, timeout=15)
-    print("verify:", "OK" if q.ok else f"FAILED {q.status_code}",
-          "- NIFTY", q.json().get("data", {}).get("NSE_INDEX:Nifty 50", {}).get("last_price") if q.ok else "")
+    vq = urllib.request.Request("https://api.upstox.com/v3/market-quote/ltp?"
+                                + urllib.parse.urlencode({"instrument_key": "NSE_INDEX|Nifty 50"}),
+                                headers={"Authorization": f"Bearer {token}", "Accept": "application/json", "User-Agent": "Mozilla/5.0"})
+    try:
+        d = json.load(urllib.request.urlopen(vq, timeout=15))
+        print("verify: OK - NIFTY", d.get("data", {}).get("NSE_INDEX:Nifty 50", {}).get("last_price"))
+    except Exception as e:
+        print("verify FAILED:", e)
 
 
 if __name__ == "__main__":
