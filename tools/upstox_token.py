@@ -86,8 +86,10 @@ def main():
     ENV.chmod(0o600)
     print(f"token written to {ENV}")
 
+    # VPN creds stay on this Mac: strip VPN_* lines before pushing to the shared server
+    remote_env = "\n".join(l for l in env_lines() if not l.startswith("VPN_")) + "\n"
     push = subprocess.run(["ssh", SERVER, f"umask 077; cat > {SERVER_ENV} && chmod 600 {SERVER_ENV} && echo pushed"],
-                          input=ENV.read_bytes(), capture_output=True)
+                          input=remote_env.encode(), capture_output=True)
     print(push.stdout.decode().strip() or f"server push FAILED: {push.stderr.decode().strip()}")
 
     q = requests.get("https://api.upstox.com/v3/market-quote/ltp",
