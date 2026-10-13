@@ -20,7 +20,7 @@ import requests
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 ENV = next(p for p in (ROOT / ".env", ROOT.parent / ".env") if p.exists())
-REDIRECT = "http://localhost:8723"
+REDIRECT = "http://localhost:8787/callback"  # must match the redirect URL registered in the Upstox app
 SERVER, SERVER_ENV = "user@research-server", "/srv/deriv/.env"
 
 
