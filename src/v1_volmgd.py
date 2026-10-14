@@ -8,7 +8,7 @@ import pandas as pd
 import lib
 from ml_m1 import log_trial
 from strat_a1_fractal import front_futures
-from strat_s1_xsvol import BOOK, backtest, hv, load, select
+from strat_s1_xsvol import BOOK, backtest, cycles, hv, load, select
 
 HALF = BOOK / 2
 
@@ -20,7 +20,8 @@ def run():
 
     close, _, _ = front_futures("NIFTY")
     sig22 = (np.log(close).diff().rolling(22).std() * np.sqrt(252)).shift(1)  # strictly prior at entry
-    entry = info[info.q == 0].groupby("cycle").date.min().sort_index()  # cycle entry date
+    cyc_t0 = pd.Series({E: t0 for _, _, E, t0, _, _ in cycles(opt)})  # cycle -> entry session
+    entry = cyc_t0.reindex(pd.Index(sorted(info[info.q == 0].cycle.unique()))).dropna().sort_index()
     s = pd.Series(sig22.reindex(entry.to_numpy(), method="ffill").to_numpy(), entry.index)
     med, n = s.expanding().median().shift(1), s.expanding().count().shift(1)
     m = (med / s).clip(0.5, 1.5).where(n >= 20, 1.0).fillna(1.0)
