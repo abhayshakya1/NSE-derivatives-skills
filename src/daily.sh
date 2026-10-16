@@ -12,5 +12,6 @@ case "$1" in
         rc=$?; $P dashboard.py >> ../runs/dashboard.log 2>&1; (exit $rc) ;;
   paper-enter) $P paper.py enter > "$LOG" 2>&1; rc=$?; $P dashboard.py >> ../runs/dashboard.log 2>&1; (exit $rc) ;;
   depth) $P depth.py run >> "$LOG" 2>&1 ;;  # needs a same-day token (401 otherwise); retried at 09:45 and 10:15
+  in2) $P in2_collect.py run >> "$LOG" 2>&1 ;;  # IN2 quote stream + virtual scalp logger (it77); same-day token
 esac
 echo "exit=$? $(date)" >> "$LOG"
