@@ -93,7 +93,8 @@ def demo():
     assert val <= 100 and vah >= 105 and vah < 200
     idx = pd.date_range("2024-01-02 09:15", periods=120, freq="1min")
     bars = pd.DataFrame({"open": 100.0, "high": 100.5, "low": 99.5, "close": 100.0}, index=idx)
-    bars.iloc[30:] = 120.0  # re-enter then break far above vah=102.5 and stay -> profitable long
+    ramp = 120.0 + 0.5 * np.arange(90)  # re-enter, then trend far above vah=102.5 -> target hit, profitable
+    bars.iloc[30:] = np.c_[ramp, ramp + 0.5, ramp - 0.5, ramp]
     assert day_trade(bars, 97.5, 102.5) > 0
     print("demo ok")
 
