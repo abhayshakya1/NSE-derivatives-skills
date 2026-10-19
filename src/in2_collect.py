@@ -105,11 +105,14 @@ def run():
         print(today, "is not a trading session"); return
     OUT.mkdir(parents=True, exist_ok=True)
     qf, tf = OUT / f"quotes_{today:%Y%m%d}.parquet", OUT / f"trades_{today:%Y%m%d}.csv"
-    if qf.exists():
-        print(qf.name, "already collecting"); return
+    if qf.exists() and time.time() - qf.stat().st_mtime < 900:
+        print(qf.name, "already collecting"); return  # live instance flushes every 300s; stale file = crashed, restart and append
     u = universe()
     print("universe", len(u), "contracts", flush=True)
     sc, buf, hist = Scalper(), [], {k: pd.Series(dtype=float) for k in SPOTS}
+    if tf.exists():
+        sc.done = pd.read_csv(tf).to_dict("records")  # crash restart: keep earlier trades, CSV rewrite includes them
+        print("restart: reloaded", len(sc.done), "earlier trades", flush=True)
     last_flush = time.time()
     while dt.datetime.now().time() <= END:
         t0 = time.time()

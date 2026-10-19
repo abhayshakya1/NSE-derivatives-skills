@@ -72,7 +72,7 @@ def run():
         print(today, "is not a trading session"); return
     OUT.mkdir(parents=True, exist_ok=True)
     f = OUT / f"{dt.date.today():%Y%m%d}.parquet"
-    if f.exists():  # an earlier cron attempt today is (or was) sampling; retries exist for a late morning token
+    if f.exists() and time.time() - f.stat().st_mtime < 900:  # live instance writes every 300s; stale file = crashed, restart and append
         print(f.name, "already being sampled"); return
     u = universe()
     print("universe", len(u), u.groupby(["symbol", "expiry"]).size().to_dict(), flush=True)
