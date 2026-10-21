@@ -104,7 +104,7 @@ def analyze():
 
 def stocks():
     """Stock-option half-spreads (% of mid) vs the registered P1f/S2 slippage of 1.5% of premium per side."""
-    d = pd.concat(pd.read_parquet(f) for f in sorted(OUT.glob("*.parquet")))
+    d = pd.concat(pd.read_parquet(f) for f in sorted(OUT.glob("*.parquet")) if "_" not in f.stem)  # skip crash-restart backups (merged into the day file)
     d = d[~d.symbol.isin([p[0] for p in PLAN]) & (d.bid > 0) & (d.ask >= d.bid)].copy()
     d["half_pct"] = (d.ask - d.bid) / (d.ask + d.bid) * 100
     mid = d.groupby("symbol").strike.transform(lambda s: np.sort(s.unique())[s.nunique() // 2])  # sampled ATM±1 -> middle = ATM
