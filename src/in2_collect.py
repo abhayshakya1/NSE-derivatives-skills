@@ -133,6 +133,8 @@ def run():
                 pd.concat([old] + buf, ignore_index=True).to_parquet(qf)
                 if sc.done:
                     pd.DataFrame(sc.done).to_csv(tf, index=False)
+                import json
+                (OUT / f"open_{today:%Y%m%d}.json").write_text(json.dumps(sc.open, default=str))  # live dashboard
                 buf, last_flush = [], time.time()
                 print(now.strftime("%H:%M:%S"), "quotes", len(old) + sum(len(b) for b in buf),
                       "open", len(sc.open), "closed", len(sc.done), flush=True)
