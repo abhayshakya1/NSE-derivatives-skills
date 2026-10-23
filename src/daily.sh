@@ -5,7 +5,7 @@ cd /srv/deriv/src || exit 1
 P=../env/bin/python
 LOG=../runs/cron_$1_$(date +%Y%m%d).log
 case "$1" in
-  tape) $P collect.py options > "$LOG" 2>&1 ;;
+  tape) $P collect.py options >> "$LOG" 2>&1 ;;  # 15:45 and 17:30 runs share one log
   eod)  { $P fetch_bhavcopy.py "$(date -d '-10 days' +%F)" && $P build_fo.py && $P build_fo.py idx \
           && $P collect.py index && $P build_minute.py && $P fetch_bse.py "$(date -d '-10 days' +%F)" && $P build_bse.py \
           && $P build_surface.py; $P build_fo.py stock; $P paper.py settle && $P paper.py report; } > "$LOG" 2>&1
