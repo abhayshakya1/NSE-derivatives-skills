@@ -303,7 +303,7 @@ function legsTable(t) {
   const rows = t.legs.map(l => {
     const ch = l.mark != null ? (l.mark - l.entry) * l.qty : null;
     return `<tr><td>${l.qty > 0 ? "Bought" : "Sold"} ${esc(l.opt)}</td><td class="n">${num(l.strike, 0)}</td><td class="n">${Math.abs(l.qty)}</td>
-      <td class="n">${num(l.entry)}</td><td class="n">${num(l.mark ?? l.exit)}</td><td class="n ${cls(ch)}">${inr(ch, true)}</td></tr>`;
+      <td class="n">${num(l.entry)}</td><td class="n">${num(l.mark ?? l.exit)}${l.carried ? "†" : ""}</td><td class="n ${cls(ch)}">${inr(ch, true)}</td></tr>`;
   }).join("");
   return `<div class="tbl"><table><thead><tr><th>Leg</th><th class="n">Strike</th><th class="n">Qty</th><th class="n">Entry</th><th class="n">${t.status === "open" ? "Now" : "Exit"}</th><th class="n">Move</th></tr></thead><tbody>${rows}</tbody></table></div>`;
 }
@@ -339,7 +339,7 @@ function openCards(open) {
       const rows = g.slice().sort((a, b) => (a.signals?.s ?? 0) - (b.signals?.s ?? 0)).map(t => {
         const e = t.legs.reduce((a, l) => a + l.entry, 0), n = t.legs.reduce((a, l) => a + (l.mark ?? NaN), 0);
         return `<tr><td><b>${esc(t.symbol)}</b></td><td class="n">${num(t.legs[0].strike, 0)}</td><td class="n">${Math.abs(t.legs[0].qty)}</td>
-          <td class="n">${num(e)}</td><td class="n">${num(isNaN(n) ? null : n)}</td><td class="n">${pct(t.signals?.iv)}</td><td class="n">${pct(t.signals?.hv)}</td>
+          <td class="n">${num(e)}</td><td class="n">${num(isNaN(n) ? null : n)}${t.legs.some(l => l.carried) ? "†" : ""}</td><td class="n">${pct(t.signals?.iv)}</td><td class="n">${pct(t.signals?.hv)}</td>
           <td class="n">${num(t.signals?.s, 3)}</td><td class="n ${cls(t.pnl)}">${inr(t.pnl, true)}</td></tr>`;
       }).join("");
       const why = t0.checklist.filter((_, i) => i !== 1 && i !== 3);
@@ -353,7 +353,7 @@ function openCards(open) {
     return g.map(t => `<article class="trade">${g.length > 1 ? head.replace(esc(t0.name), esc(t0.name) + " · " + esc(t.symbol)) : head}
       <div class="tb"><div><p class="lbl">${esc(t.symbol)} · expiry ${day(t.expiry)}</p>${legsTable(t)}</div>
       <div><p class="lbl">Why this entry</p><ul class="why">${t.checklist.map(x => `<li class="${/caution/i.test(x) ? "caution" : ""}">${esc(x)}</li>`).join("")}</ul>${sigChips(t.signals)}</div></div></article>`).join("");
-  }).join("");
+  }).join("") + (open.some(t => t.legs.some(l => l.carried)) ? `<p class="foot">† An option in this position did not trade on the mark day; it is valued at its last traded price.</p>` : "");
 }
 
 function stressPanel() {

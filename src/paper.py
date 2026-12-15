@@ -9,7 +9,7 @@ expiry, held to settlement, VIX state logged (P1e, from 2026-10-05); stock_short
 each NSE monthly stock expiry, short 1-lot ATM straddles on the IV-rich quintile of log(HV/IV) among the top-50 liquid
 stocks, closed at 15:28 on the session before the next expiry (P1f, from the 30-Sep-2026 cycle).
 PAPER ONLY: market data via the read-only upstox client; nothing here can place an order."""
-import sys, gzip, json, time, datetime as dt
+import sys, gzip, json, time, pathlib, datetime as dt
 import numpy as np, pandas as pd, requests
 import upstox, lib, har
 
@@ -50,6 +50,33 @@ def mark(key, day):
     c = upstox.intraday(key) if day >= dt.date.today() else upstox.candles(key, "minutes", 1, day, day)
     c = c[(c.ts.dt.date == day) & (c.ts.dt.time <= MARK)]
     return float(c.close.iloc[-1]) if len(c) else np.nan
+
+
+def carried(key, day, back=30):
+    """Valuation mark of an open leg -> (price, carried). The 15:28 mark of `day`; a contract with no trade that day is
+    valued at its last trade in the `back` calendar days before (the registered S2 convention for daily marks: untraded
+    days carry the last trade; 30 days is the most 1-minute history one request returns). Entries and exits never use
+    this: they need a trade on the day itself (mark)."""
+    px = mark(key, day)
+    if np.isfinite(px):
+        return px, False
+    c = upstox.candles(key, "minutes", 1, day - dt.timedelta(1), day - dt.timedelta(back))
+    return (float(c.close.iloc[-1]), True) if len(c) else (np.nan, False)
+
+
+def valued(L, day, allo):
+    """Open legs of ledger L with `mark` and `carried` (see carried) and `unrealized` (entry costs paid, exit costs not
+    yet). allo = listed NSE/BSE options. Shared by the daily valuation (mtm) and the desk page (dashboard.py)."""
+    op = L[L.status == "open"].copy()
+    px = []
+    for r in op.itertuples():
+        o = allo[(allo.underlying_symbol == r.symbol) & (allo.expiry.astype(str) == str(r.expiry)[:10])
+                 & (allo.strike_price == r.strike) & (allo.instrument_type == r.opt)]
+        px.append(carried(o.instrument_key.iloc[0], day) if len(o) else (np.nan, False))
+    m = pd.DataFrame(px, columns=["mark", "carried"], index=op.index)
+    op["mark"], op["carried"] = m.mark.astype(float), m.carried.astype(bool)
+    op["unrealized"] = op.qty * (op.mark - op.entry_mark) - op.fees - op.slip
+    return op
 
 
 def live_s1(sym, day, iv_var):
@@ -193,20 +220,16 @@ def enter(day):
 
 def mtm(day, allo, write=True):
     """Per variant: unrealized P&L of open legs at `day`'s 15:28 marks (entry costs paid, exit costs not yet) and realized
-    P&L to date -> runs/paper/nav.csv (one row per variant per day, rewritten if the day is re-run)."""
+    P&L to date -> runs/paper/nav.csv (one row per variant per day, rewritten if the day is re-run). `unmarked` counts
+    the legs with no trade by 15:28 that day: valued at their last trade (see carried), or left out if they have none.
+    Until 15-Dec-2026 such legs were always left out of `unrealized`."""
     if not LEDGER.exists():
         return pd.DataFrame()
     L = pd.read_csv(LEDGER)
-    op = L[L.status == "open"].copy()
-    px = []
-    for r in op.itertuples():
-        o = allo[(allo.underlying_symbol == r.symbol) & (allo.expiry.astype(str) == str(r.expiry)[:10])
-                 & (allo.strike_price == r.strike) & (allo.instrument_type == r.opt)]
-        px.append(mark(o.instrument_key.iloc[0], day) if len(o) else np.nan)
-    op["mark"] = px
-    op["unreal"] = op.qty * (op.mark - op.entry_mark) - op.fees - op.slip
+    op = valued(L, day, allo)
+    op["unmarked"] = op.carried | op.mark.isna()
     g = op.groupby("variant")
-    nav = pd.DataFrame({"open_legs": g.size(), "unmarked": g.mark.apply(lambda m: int(m.isna().sum())), "unrealized": g.unreal.sum()})
+    nav = pd.DataFrame({"open_legs": g.size(), "unmarked": g.unmarked.sum().astype(int), "unrealized": g.unrealized.sum()})
     if "pnl" in L:
         nav = nav.join(L[L.status == "closed"].groupby("variant").pnl.sum().rename("realized"), how="outer")
     nav = nav.fillna(0).reset_index(names="variant").assign(date=str(day))
@@ -379,7 +402,32 @@ def consistency(c, trades):
     return out
 
 
+def demo():
+    """Offline self-check of the daily valuation (no network, no ledger touched): a leg with no trade on the day carries
+    its last trade and is counted in `unmarked`; a leg with no trade at all is left out and counted too."""
+    global mark, LEDGER
+    import tempfile
+    day, E = dt.date(2026, 12, 14), dt.date(2026, 12, 29)
+    mark = lambda key, d: {"A": 3.0}.get(key, np.nan)
+    upstox.candles = lambda key, *a, **k: pd.DataFrame({"close": [150.0, 136.0] if key == "B" else []})
+    allo = pd.DataFrame({"underlying_symbol": "X", "expiry": E, "strike_price": [1480.0, 1480.0, 1500.0],
+                         "instrument_type": ["PE", "CE", "CE"], "instrument_key": ["A", "B", "C"]})
+    L = pd.DataFrame({"variant": "v", "symbol": "X", "expiry": str(E), "strike": [1480.0, 1480.0, 1500.0], "opt": ["PE", "CE", "CE"],
+                      "qty": -350.0, "entry_mark": [87.0, 96.6, 50.0], "fees": 10.0, "slip": 20.0, "status": "open"})
+    op = valued(L, day, allo)
+    assert op.mark.tolist()[:2] == [3.0, 136.0] and np.isnan(op.mark[2]) and op.carried.tolist() == [False, True, False], op
+    assert np.allclose(op.unrealized[:2], [29370.0, -13820.0]) and valued(L[:0], day, allo).empty, op
+    with tempfile.TemporaryDirectory() as d:
+        LEDGER = pathlib.Path(d) / "ledger.csv"
+        L.to_csv(LEDGER, index=False)
+        nav = mtm(day, allo, write=False).iloc[0]
+    assert (nav.open_legs, nav.unmarked, round(nav.unrealized, 6)) == (3, 2, 15550.0), nav
+    print("demo ok")
+
+
 if __name__ == "__main__":
+    if sys.argv[1:] == ["demo"]:
+        sys.exit(demo())
     args = [a for a in sys.argv[1:] if a != "--dry"]
     if "--dry" in sys.argv:  # shakedown runs: separate ledger, ignore START, never counted in the test
         PAPER = lib.ROOT / "runs/paper_dry"

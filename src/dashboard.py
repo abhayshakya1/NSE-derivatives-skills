@@ -42,27 +42,13 @@ def clean(o):
         return None if not np.isfinite(o) else float(o)
     if isinstance(o, np.integer):
         return int(o)
-    return o
+    return bool(o) if isinstance(o, np.bool_) else o
 
 
 def mark_day():
     today = dt.date.today()
     is_session = paper.next_session(today - dt.timedelta(1)) == today
     return today if is_session and dt.datetime.now().time() >= dt.time(15, 29) else paper.next_session(today, -1)
-
-
-def positions(L, day, allo):
-    op = L[L.status == "open"].copy()
-    if op.empty:
-        return op
-    px = []
-    for r in op.itertuples():
-        o = allo[(allo.underlying_symbol == r.symbol) & (allo.expiry.astype(str) == str(r.expiry)[:10])
-                 & (allo.strike_price == r.strike) & (allo.instrument_type == r.opt)]
-        px.append(paper.mark(o.instrument_key.iloc[0], day) if len(o) else np.nan)
-    op["mark"] = px
-    op["unrealized"] = op.qty * (op.mark - op.entry_mark) - op.fees - op.slip
-    return op
 
 
 MOVES = (-0.10, -0.05, -0.02, 0.0, 0.02, 0.05, 0.10)  # every underlying moves by the same % (stress convention: crash correlations → 1)
@@ -246,7 +232,7 @@ def trades(L, op):
     if L.empty or "variant" not in L:
         return []
     D = pd.read_csv(R / "paper/decisions.csv") if (R / "paper/decisions.csv").exists() else pd.DataFrame()
-    marks = op.set_index(["variant", "symbol", "expiry", "strike", "opt"])[["mark", "unrealized"]] if len(op) else None
+    marks = op.set_index(["variant", "symbol", "expiry", "strike", "opt"])[["mark", "carried"]] if len(op) else None
     out = []
     for (v, sym, E, d0), g in L.groupby(["variant", "symbol", "expiry", "entry_date"]):
         E, d0 = str(E)[:10], str(d0)[:10]
@@ -258,14 +244,15 @@ def trades(L, op):
             ctx = m.iloc[-1].to_dict() if len(m) else {}
         legs, closed = [], (g.status == "closed").all()
         for r in g.itertuples():
-            mk = None
+            mk, old = None, False  # old: no trade on the mark day, valued at its last trade (paper.carried)
             if marks is not None and r.status == "open":
                 try:
-                    mk = _f(marks.loc[(v, sym, r.expiry, r.strike, r.opt), "mark"])
+                    m = marks.loc[(v, sym, r.expiry, r.strike, r.opt)]
+                    mk, old = _f(m["mark"]), bool(m["carried"])
                 except KeyError:
                     pass
             legs.append({"opt": r.opt, "strike": float(r.strike), "qty": float(r.qty), "entry": float(r.entry_mark),
-                         "mark": mk, "exit": _f(getattr(r, "exit_mark", None)) or _f(getattr(r, "intrinsic", None))})
+                         "mark": mk, "carried": old, "exit": _f(getattr(r, "exit_mark", None)) or _f(getattr(r, "intrinsic", None))})
         exit_date = str(g.exit_date.iloc[0])[:10] if "exit_date" in g and pd.notna(g.exit_date.iloc[0]) else None
         pnl = float(g.pnl.sum()) if closed and "pnl" in g else (
             float(op[(op.variant == v) & (op.symbol == sym) & (op.expiry.astype(str).str[:10] == E)].unrealized.sum()) if len(op) else None)
@@ -307,7 +294,7 @@ if __name__ == "__main__":
     allo["expiry"] = pd.to_datetime(allo.expiry, unit="ms").dt.date
     L = pd.read_csv(paper.LEDGER) if paper.LEDGER.exists() else pd.DataFrame(columns=["variant", "status"])
     day = mark_day()
-    op = positions(L, day, allo)
+    op = paper.valued(L, day, allo)
     navf = R / "paper/nav.csv"
     nav = pd.read_csv(navf) if navf.exists() else pd.DataFrame()
     book = []
@@ -318,7 +305,7 @@ if __name__ == "__main__":
                      "unrealized": float(o.unrealized.sum()) if len(o) else 0.0,
                      "realized": float(g[g.status == "closed"].pnl.sum()) if "pnl" in g else 0.0,
                      "margin_est": margin(o)})
-    pos = [] if op.empty else op[["variant", "symbol", "expiry", "strike", "opt", "qty", "entry_mark", "mark", "unrealized", "entry_date", "exit_date"]] \
+    pos = [] if op.empty else op[["variant", "symbol", "expiry", "strike", "opt", "qty", "entry_mark", "mark", "carried", "unrealized", "entry_date", "exit_date"]] \
         .assign(expiry=lambda x: x.expiry.astype(str), entry_date=lambda x: x.entry_date.astype(str), exit_date=lambda x: x.exit_date.astype(str)) \
         .replace({np.nan: None}).to_dict("records")
     tr = trades(L, op)
