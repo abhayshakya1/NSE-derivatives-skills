@@ -290,6 +290,25 @@ def counts(tr):
             "exits_by_day": f(x, "%Y-%m-%d") if len(x) else {}}
 
 
+def tournament():
+    """LAB1 paper tournament (recorded quotes, virtual fills): totals, the random-entry controls, the rules carried
+    into the forward test and the top of the board. None until a session has been replayed."""
+    import lab1
+    days, fwd = lab1.sessions("all"), lab1.sessions("forward")
+    if not days:
+        return None
+    a = lab1.stats(days)
+    v, f = a[a.family.isin(list("ABCDEF"))], lab1.stats(fwd).set_index("variant") if fwd else None
+    cf = lab1.OUT / "carry.json"
+    carry = list(json.loads(cf.read_text()).values()) if cf.exists() else []
+    rows = lambda s: [{"rule": r.variant, "sessions": int(r.sessions), "trades": int(r.trades), "m": r.m, "t": r.t, "per_trade": r.per_trade,
+                       "fwd_trades": int(f.trades[r.variant]) if f is not None and r.variant in f.index else 0,
+                       "fwd_m": f.m[r.variant] if f is not None and r.variant in f.index else None} for r in s.itertuples()]
+    return {"sessions": len(days), "first": days[0], "last": days[-1], "forward": len(fwd), "trades": int(a.trades.sum()), "variants": len(v),
+            "positive": int((v.m > 0).sum()), "controls": rows(a[a.family == "ctl"].sort_values("h_min")),
+            "carried": rows(a[a.variant.isin(carry)]), "top": rows(v.sort_values("m", ascending=False).head(8))}
+
+
 def demo():
     """Offline self-check of the stress panel: a leg with no price is counted as unpriced, not dropped in silence."""
     day, E = dt.date(2026, 12, 14), "2026-12-29"
@@ -336,5 +355,9 @@ if __name__ == "__main__":
            "positions": pos, "nav": nav.replace({np.nan: None}).to_dict("records"), "scoreboard": scoreboard(L),
            "schedule": schedule(L, inst), "spreads": spreads(), "research": research(), "strategies": STRATS,
            "trades": tr, "daily": daily_pnl(nav), "counts": counts(tr)}
+    try:
+        out["tournament"] = tournament()
+    except Exception as e:  # the tournament panel must not cost the whole page either
+        out["tournament"] = {"error": str(e)[:160]}
     (R / "dashboard.json").write_text(json.dumps(clean(out)))
     print("dashboard.json:", {k: (len(v) if isinstance(v, list) else ("ok" if v else None)) for k, v in out.items()})

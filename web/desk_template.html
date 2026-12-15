@@ -169,6 +169,12 @@ ol.find { margin: 0; padding-left: 18px; display: grid; gap: 5px; font-size: 13p
     <div id="closedtbl"></div>
   </section>
 
+  <section class="panel" id="lab">
+    <div class="head"><h2>Paper tournament</h2><p class="sub" id="labsub"></p></div>
+    <div class="tbl"><table id="labtbl"></table></div>
+    <p class="sub" id="labnote"></p>
+  </section>
+
   <section id="strategies" class="grid" style="gap: 12px;">
     <div class="head span12"><h2>Strategies</h2><p class="sub">What each paper strategy does, why it is live, and how it is doing</p></div>
     <div class="strats span12" id="stratcards"></div>
@@ -256,6 +262,7 @@ function render() {
   openCards(open);
   stressPanel();
   closedTable(closed);
+  tournament();
   strategies();
   schedule();
   system();
@@ -373,6 +380,35 @@ function stressPanel() {
   $("stressnote").textContent = `Worst cell: every underlying ${sign(w.move, "%")} with IV ${sign(w.vol, " pts")} → ${inr(w.pnl, true)} (${parts}). ` +
     `Assumes every index and stock moves by the same percentage at once, as in a crash, with no time passing; legs that settle today are left out.` +
     (s.unpriced ? ` ${s.unpriced} leg(s) could not be repriced.` : "");
+}
+
+function ruleWords(n) {
+  const p = n.split("_"), pc = b => (parseInt(b) / 100).toFixed(2) + "%", hm = s => s.slice(0, 2) + ":" + s.slice(2);
+  if (p[0] === "mom" || p[0] === "rev") return `index moves ${pc(p[2])} within ${p[1]} min → buy the option ${p[0] === "mom" ? "with" : "against"} the move, hold ${p[3]} min`;
+  if (p[0] === "orb" || p[0] === "orbfade") return `break of the first ${p[1]} minutes' range → buy ${p[0] === "orb" ? "with" : "against"} it, hold ${p[2]} min`;
+  if (p[0] === "ivlong") return `implied vol ${p[1]} SD below its last half hour → buy the straddle, up to ${p[2]} min`;
+  if (p[0] === "ivfly") return `implied vol ${p[1]} SD above its last half hour → sell an iron fly, up to ${p[2]} min`;
+  if (p[0] === "obi" || p[0] === "obirev") return `order book leans one way (${p[1]}) → buy ${p[0] === "obi" ? "with" : "against"} it, hold ${p[2]} min`;
+  if (p[0] === "tod") return `${p[1] === "straddle" ? "buy the straddle" : "sell an iron fly"} ${hm(p[2])} → ${hm(p[3])}`;
+  if (p[0] === "rand") return `random call or put, hold ${p[1]} min`;
+  return n;
+}
+
+function tournament() {
+  const t = D.tournament;
+  if (!t || t.error) { $("lab").hidden = true; return; }
+  const d8 = s => day(`${s.slice(0, 4)}-${s.slice(4, 6)}-${s.slice(6)}`);
+  $("labsub").textContent = `${t.variants} rule variants replayed on ${t.sessions} recorded sessions of 5-second quotes, ${d8(t.first)} to ${d8(t.last)} · ` +
+    `${t.trades.toLocaleString("en-IN")} paper trades · ${t.positive} variants above zero · ${t.forward} forward sessions so far`;
+  const row = (r, tag) => `<tr><td>${tag}</td><td title="${esc(r.rule)}">${esc(ruleWords(r.rule))}</td><td class="n">${r.sessions}</td><td class="n">${r.trades}</td>
+    <td class="n ${cls(r.m)}">${inr(r.m, true)}</td><td class="n">${r.t == null ? "—" : num(r.t)}</td><td class="n ${cls(r.per_trade)}">${inr(r.per_trade, true)}</td>
+    <td class="n">${r.fwd_trades ? `${r.fwd_trades} · ${inr(r.fwd_m, true)}` : "—"}</td></tr>`;
+  $("labtbl").innerHTML = `<thead><tr><th></th><th>Rule</th><th class="n">Sessions</th><th class="n">Trades</th><th class="n">Per session</th><th class="n">t</th>
+    <th class="n">Per trade</th><th class="n">Forward: trades · per session</th></tr></thead><tbody>${
+    t.carried.map(r => row(r, "In the forward test")).join("")}${t.controls.map(r => row(r, "Cost floor")).join("")}${
+    t.top.filter(r => !t.carried.some(c => c.rule === r.rule)).map(r => row(r, "Top of the board")).join("")}</tbody>`;
+  $("labnote").textContent = "Virtual fills on recorded quotes: bought at the ask and sold at the bid one snapshot after the signal, all charges, one lot, flat by 15:20. " +
+    "The board is the best of many, so its top is flattered; only the forward test counts (looks after 20 and 40 new sessions). No orders are placed.";
 }
 
 function closedTable(closed) {
