@@ -379,7 +379,8 @@ function stressPanel() {
   const w = s.worst, parts = Object.entries(w.by_variant).sort((a, b) => a[1] - b[1]).map(([k, v]) => `${VNAME[k] || k} ${inr(v, true)}`).join(", ");
   $("stressnote").textContent = `Worst cell: every underlying ${sign(w.move, "%")} with IV ${sign(w.vol, " pts")} → ${inr(w.pnl, true)} (${parts}). ` +
     `Assumes every index and stock moves by the same percentage at once, as in a crash, with no time passing; legs that settle today are left out.` +
-    (s.unpriced ? ` ${s.unpriced} leg(s) could not be repriced.` : "");
+    (s.at_intrinsic ? ` ${s.at_intrinsic} deep in-the-money leg(s) marked at or below intrinsic value are repriced as intrinsic value.` : "") +
+    (s.unpriced ? ` ${s.unpriced} leg(s) could not be repriced${(s.unpriced_legs || []).length ? " (" + s.unpriced_legs.join(", ") + ")" : ""}.` : "");
 }
 
 function ruleWords(n) {

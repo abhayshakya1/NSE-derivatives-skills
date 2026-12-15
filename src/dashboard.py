@@ -75,14 +75,19 @@ def stress(op, day, inst):
     T = np.array([lib.tau(pd.Timestamp(day), pd.Timestamp(e))[0] for e in E])
     K, call, q, mk = o.strike.to_numpy(float), (o.opt == "CE").to_numpy(), o.qty.to_numpy(float), o.mark.to_numpy(float)
     iv = lib.implied_vol(mk, f, K, T, call)
+    intr = np.exp(-lib.R * T) * np.where(call, np.maximum(f - K, 0), np.maximum(K - f, 0))
+    deep = ~np.isfinite(iv) & np.isfinite(f) & (T > 0) & (mk <= intr + 1e-9)  # marked at or below intrinsic value: no implied vol exists
+    iv = np.where(deep, 0.01, iv)  # reprice such a leg as intrinsic value (1% vol) instead of leaving its delta out of the grid
     base = lib.black76(f, K, T, iv, call)
     pnl = lambda m, v: q * (lib.black76(f * (1 + m), K, T, np.maximum(iv + v, 0.01), call) - base)
     grid = [[float(np.nansum(pnl(m, v))) for v in VOLS] for m in MOVES]
     i, j = np.unravel_index(np.argmin(grid), (len(MOVES), len(VOLS)))
     by = pd.Series(pnl(MOVES[i], VOLS[j])).groupby(o.variant.to_numpy()).sum()
     ok = np.isfinite(iv)
+    left = pd.concat([live[live.mark.isna()], o[~ok]])
     return {"moves": MOVES, "vols": VOLS, "pnl": grid, "legs": int(ok.sum()), "unpriced": int(len(live) - ok.sum()),
-            "reprice_err": float(np.nanmax(np.abs(base - mk))) if ok.any() else None,
+            "at_intrinsic": int(deep.sum()), "unpriced_legs": [f"{r.symbol} {r.strike:g} {r.opt}" for r in left.itertuples()],
+            "reprice_err": float(np.nanmax(np.abs(base - mk)[ok & ~deep])) if (ok & ~deep).any() else None,
             "worst": {"move": MOVES[i], "vol": VOLS[j], "pnl": grid[i][j], "by_variant": {k: float(v) for k, v in by.items()}}}
 
 
@@ -320,6 +325,11 @@ def demo():
     none = pd.DataFrame(columns=["segment", "instrument_type", "expiry", "underlying_symbol", "instrument_key"])
     s = stress(op, day, {"NSE": none})
     assert (s["legs"], s["unpriced"]) == (2, 1) and abs(s["pnl"][MOVES.index(0.0)][VOLS.index(0.0)]) < 1e-6 and s["reprice_err"] < 1e-6, s
+    assert s["unpriced_legs"] == ["NIFTY 110 CE"] and s["at_intrinsic"] == 0, s
+    deep = pd.DataFrame({"variant": "v", "symbol": "NIFTY", "expiry": E, "strike": [80.0], "opt": ["CE"], "qty": -50.0, "mark": [19.0]})  # below its intrinsic 20
+    s2, up = stress(pd.concat([op, deep], ignore_index=True), day, {"NSE": none}), next(m for m in MOVES if m > 0)
+    extra = s2["pnl"][MOVES.index(up)][VOLS.index(0.0)] - s["pnl"][MOVES.index(up)][VOLS.index(0.0)]
+    assert (s2["legs"], s2["at_intrinsic"], s2["unpriced"]) == (3, 1, 1) and abs(extra - (-50.0 * 100.0 * up)) < 0.02 * 50 * 100 * up, (s2, extra)
     assert s["worst"]["pnl"] < 0 and stress(op.assign(expiry=str(day)), day, {"NSE": none}) is None
     print("demo ok")
 
