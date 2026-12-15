@@ -304,34 +304,39 @@ def carry():
 def parity():
     """Descriptive, no trades: how often a box between two recorded strikes (long call K1, short call K2, long put K2,
     short put K1: worth K2 - K1 at expiry for certain) could be bought below, or sold above, its discounted payoff at
-    the quoted prices after entry fees. The exercise tax at expiry is left out, so the counts are upper bounds."""
+    the quoted prices after entry fees, and what the same box is worth if filled one snapshot later (the registered
+    fill convention). The exercise tax at expiry is left out, so the counts are upper bounds."""
     rows = []
     for day in sessions("all"):
         for sym in SYMS:
             t = load(day, sym)
             ok, lot, n = usable(t), lib.LOT[sym], len(t.sec)
             pv = np.exp(-lib.R * np.asarray(lib.tau(t.ts, pd.DatetimeIndex([t.expiry] * n)), float))
-            obs, hit, best = 0, 0, -np.inf
+            ca, cb, pa, pb = t.ask[:, :, 0], t.bid[:, :, 0], t.ask[:, :, 1], t.bid[:, :, 1]
+            c = dict(day=day, symbol=sym, quotes=0, violations=0, best=-np.inf, next_ok=0, next_still=0, next_sum=0.0)
             for a in range(len(t.K)):
                 for b in range(a + 1, len(t.K)):
                     g = ok[:, a, 0] & ok[:, a, 1] & ok[:, b, 0] & ok[:, b, 1]
-                    if not g.any():
-                        continue
-                    ca, cb, pa, pb = t.ask[:, :, 0], t.bid[:, :, 0], t.ask[:, :, 1], t.bid[:, :, 1]
                     w = (t.K[b] - t.K[a]) * pv
                     buy = lot * (w - (ca[:, a] - cb[:, b] + pa[:, b] - pb[:, a])) - (
                         lib.fees(ca[:, a], lot) + lib.fees(cb[:, b], -lot) + lib.fees(pa[:, b], lot) + lib.fees(pb[:, a], -lot))
                     sell = lot * ((cb[:, a] - ca[:, b] + pb[:, b] - pa[:, a]) - w) - (
                         lib.fees(cb[:, a], -lot) + lib.fees(ca[:, b], lot) + lib.fees(pb[:, b], -lot) + lib.fees(pa[:, a], lot))
-                    e = np.maximum(buy, sell)[g]
-                    obs, hit, best = obs + len(e), hit + int((e > 0).sum()), max(best, float(e.max()))
-            rows.append(dict(day=day, symbol=sym, quotes=obs, violations=hit, best_rupees=best))
+                    c["quotes"] += int(g.sum())
+                    for e in (buy, sell):  # at most one side can be positive at a snapshot
+                        v = g & (e > 0)
+                        if v.any():
+                            f = v & np.r_[g[1:], False]  # the next snapshot is quotable too
+                            nxt = np.r_[e[1:], np.nan][f]
+                            c["violations"], c["best"] = c["violations"] + int(v.sum()), max(c["best"], float(e[v].max()))
+                            c["next_ok"], c["next_still"], c["next_sum"] = c["next_ok"] + len(nxt), c["next_still"] + int((nxt > 0).sum()), c["next_sum"] + float(nxt.sum())
+            rows.append(c)
     d = pd.DataFrame(rows)
     d.to_csv(OUT / "parity.csv", index=False)
-    g = d.groupby("symbol")
-    print(pd.DataFrame({"sessions": g.size(), "box_quotes": g.quotes.sum(), "violations": g.violations.sum(),
-                        "share": (g.violations.sum() / g.quotes.sum()).round(6), "best_rupees_per_lot": g.best_rupees.max().round(1),
-                        "sessions_with_any": g.violations.apply(lambda x: int((x > 0).sum()))}).to_string())
+    g = d.groupby("symbol")[["quotes", "violations", "next_ok", "next_still", "next_sum"]].sum()
+    print(pd.DataFrame({"box_quotes": g.quotes, "violations": g.violations, "share": (g.violations / g.quotes).round(5),
+                        "best_rupees": d.groupby("symbol").best.max().round(0), "still_there_next": (g.next_still / g.next_ok).round(4),
+                        "mean_if_filled_next": (g.next_sum / g.next_ok).round(1)}).to_string())
 
 
 def log_trials():
