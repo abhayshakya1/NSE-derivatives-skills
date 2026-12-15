@@ -21,5 +21,6 @@ if __name__ == "__main__":
             print(f"  {t['name'][:38]:<38} {t['symbol']:<10} in {t['entry_date']} → {t['exit_plan']:<26} {inr(t['pnl']):>9}")
     print("closed trades:", sum(t["status"] == "closed" for t in d["trades"]))
     print("next:", " | ".join(f"{e['date']} {e['event']}" for e in d["schedule"][:4]))
-    r = d["research"]
-    print(f"research: {r['findings']} findings · {r['trials']} trials · last: {r['last_log'][:110]}")
+    # findings and the last log line are not printed here: the journal lives on the laptop (deriv/RESEARCH.md) and the
+    # server's copy is not kept current; only the trial count is the server's own (runs/trials.csv)
+    print(f"research: {d['research']['trials']} logged trials · findings and journal: deriv/RESEARCH.md on the laptop")
