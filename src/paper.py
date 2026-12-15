@@ -351,7 +351,38 @@ def settle(day):
         intr = max(S - r.strike, 0) if r.opt == "CE" else max(r.strike - S, 0)
         L.loc[i, ["status", "settle_S", "intrinsic"]] = ["closed", S, intr]
         L.loc[i, "pnl"] = r.qty * (intr - r.entry_mark) - r.fees - r.slip - float(lib.exercise_stt(intr, r.qty))
+    xd = pd.to_datetime(L.exit_date) if "exit_date" in L else pd.Series(pd.NaT, index=L.index)
+    for i, r in L[(L.status == "open") & (xd < pd.Timestamp(day))].iterrows():  # P1f-x: no 15:28 mark on the exit day
+        fo = pd.concat([pd.read_parquet(lib.ROOT / f"data/processed/{n}.parquet", columns=["date", "expiry", "close", "settle", "contracts"],
+                                        filters=[("symbol", "==", r.symbol), ("strike", "==", float(r.strike)), ("opt", "==", r.opt)])
+                        for n in ("fo_stock", "fo_bse")])  # NSE stock options, SENSEX options: same schema
+        got = late_exit(fo[fo.expiry == r.expiry], xd[i])
+        if got is None:
+            print(f"exit leg still open, no bhavcopy row for {xd[i]:%Y-%m-%d} yet:", r.variant, r.symbol, r.strike, r.opt)
+            continue
+        px, src = got
+        cost = float(lib.fees(px, -r.qty)) + slip(px, r.get("slip_rate", np.nan)) * abs(r.qty)
+        if "exit_src" not in L:
+            L["exit_src"] = None
+        L.loc[i, ["status", "exit_mark", "exit_src"]] = ["closed", px, src]
+        L.loc[i, "pnl"] = r.qty * (px - r.entry_mark) - r.fees - r.slip - cost
+        print(f"P1f-x exit at the exchange {src} price {px}:", r.variant, r.symbol, r.strike, r.opt)
     L.to_csv(LEDGER, index=False)
+
+
+def late_exit(fo, day):
+    """P1f-x (registered 15-Dec-2026): exit price of a leg that had no 15:28 mark on its exit day -> (price, source):
+    the exchange's settlement price of that day if > 0 ("settle"), else the contract's last traded close on or before
+    it ("last"); None while the exit day's bhavcopy is not in. fo = the contract's bhavcopy rows (date, close, settle,
+    contracts)."""
+    fo = fo[fo.date <= day].sort_values("date")
+    x = fo[fo.date == day]
+    if x.empty:
+        return None
+    if x.settle.iloc[0] > 0:
+        return float(x.settle.iloc[0]), "settle"
+    t = fo[fo.contracts > 0]
+    return (float(t.close.iloc[-1]), "last") if len(t) else None
 
 
 def report():
@@ -372,6 +403,8 @@ def report():
         n, m, sd = len(g), g.pnl.mean(), g.pnl.std()
         t = m / sd * np.sqrt(n) if n > 1 and sd > 0 else np.nan
         lines.append(f"- **{key}**: {n} trades, total ₹{g.pnl.sum():,.0f}, mean ₹{m:,.0f}, t {t:.2f}, hit {np.mean(g.pnl > 0):.0%}")
+    if "exit_src" in c and c.exit_src.notna().any():
+        lines.append(f"- exit legs without a 15:28 trade, closed at the exchange settlement price or last trade (P1f-x): {int(c.exit_src.notna().sum())}")
     lines += consistency(c, trades)
     lines += ["", "Open positions:", L[L.status == "open"][["variant", "symbol", "expiry", "strike", "opt", "qty", "entry_mark"]].to_string(index=False),
               "", "Last 10 settled trades:", trades.tail(10).to_string(index=False)]
@@ -422,6 +455,10 @@ def demo():
         L.to_csv(LEDGER, index=False)
         nav = mtm(day, allo, write=False).iloc[0]
     assert (nav.open_legs, nav.unmarked, round(nav.unrealized, 6)) == (3, 2, 15550.0), nav
+    d = pd.to_datetime(["2026-12-23", "2026-12-24", "2026-12-28"])  # P1f-x: the exit day is the last row
+    fo = lambda settle: pd.DataFrame({"date": d, "close": [150.0, 136.0, 136.0], "settle": [150.0, 136.0, settle], "contracts": [5.0, 1.0, 0.0]})
+    assert late_exit(fo(140.88), d[2]) == (140.88, "settle") and late_exit(fo(0.0), d[2]) == (136.0, "last")
+    assert late_exit(fo(140.88)[:2], d[2]) is None and late_exit(fo(0.0).assign(contracts=0.0), d[2]) is None
     print("demo ok")
 
 
