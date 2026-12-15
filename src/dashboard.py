@@ -87,7 +87,7 @@ def stress(op, day, inst):
 def scoreboard(L):
     if "pnl" not in L or not (L.status == "closed").any():
         return []
-    c = L[L.status == "closed"]
+    c = paper.done(L)  # a cycle with an exit leg still open is not counted yet
     tr = c.groupby(["variant", "symbol", "expiry"]).pnl.sum().reset_index()
     if "vix_calm" in c:
         calm = c[c.vix_calm.astype(str) == "True"].groupby(["variant", "symbol", "expiry"]).pnl.sum().reset_index()

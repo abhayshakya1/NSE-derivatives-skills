@@ -385,13 +385,20 @@ def late_exit(fo, day):
     return (float(t.close.iloc[-1]), "last") if len(t) else None
 
 
+def done(L):
+    """Closed legs that count in the scoreboard: a trade (for stock_short_rich the whole monthly cycle) with a leg still
+    open — an exit leg waiting for its settlement price, P1f-x — is left out until that leg closes."""
+    unit = L.variant + "|" + L.symbol.where(L.variant != "stock_short_rich", "") + "|" + L.expiry.astype(str)
+    return L[(L.status == "closed") & ~unit.isin(unit[L.status == "open"])]
+
+
 def report():
     if not LEDGER.exists():
         return
     L = pd.read_csv(LEDGER, parse_dates=["entry_date", "expiry"])
     if "pnl" not in L:
         L["pnl"] = np.nan  # nothing closed yet
-    c = L[L.status == "closed"]
+    c = done(L)
     trades = c.groupby(["variant", "symbol", "expiry"]).pnl.sum().reset_index()
     lines = [f"# Forward paper test (P1) — updated {dt.datetime.now():%Y-%m-%d %H:%M}",
              "Pre-registered: evaluate after 26 weeks; pass if pooled mean net P&L > 0 with t > 1.5. Paper only.", ""]
@@ -403,6 +410,8 @@ def report():
         n, m, sd = len(g), g.pnl.mean(), g.pnl.std()
         t = m / sd * np.sqrt(n) if n > 1 and sd > 0 else np.nan
         lines.append(f"- **{key}**: {n} trades, total ₹{g.pnl.sum():,.0f}, mean ₹{m:,.0f}, t {t:.2f}, hit {np.mean(g.pnl > 0):.0%}")
+    if (L.status == "closed").sum() > len(c):
+        lines.append(f"- not counted yet: {int((L.status == 'closed').sum()) - len(c)} closed legs of trades with a leg still open (P1f-x)")
     if "exit_src" in c and c.exit_src.notna().any():
         lines.append(f"- exit legs without a 15:28 trade, closed at the exchange settlement price or last trade (P1f-x): {int(c.exit_src.notna().sum())}")
     lines += consistency(c, trades)
@@ -459,6 +468,9 @@ def demo():
     fo = lambda settle: pd.DataFrame({"date": d, "close": [150.0, 136.0, 136.0], "settle": [150.0, 136.0, settle], "contracts": [5.0, 1.0, 0.0]})
     assert late_exit(fo(140.88), d[2]) == (140.88, "settle") and late_exit(fo(0.0), d[2]) == (136.0, "last")
     assert late_exit(fo(140.88)[:2], d[2]) is None and late_exit(fo(0.0).assign(contracts=0.0), d[2]) is None
+    S = pd.DataFrame({"variant": ["stock_short_rich"] * 4 + ["weekend_long"] * 2, "symbol": ["A", "A", "B", "B", "SENSEX", "SENSEX"],
+                      "expiry": ["2026-12-29"] * 4 + ["2026-12-17"] * 2, "status": ["closed", "open", "closed", "closed", "closed", "closed"]})
+    assert done(S).index.tolist() == [4, 5] and done(S.assign(status="closed")).index.tolist() == [0, 1, 2, 3, 4, 5]
     print("demo ok")
 
 
