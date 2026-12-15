@@ -14,7 +14,8 @@ def journal_panel(md):
     fl = [l[4:] for l in L if re.match(r"### F\d", l)]
     log = [l[2:] for l in L if l.startswith("- 2026")]
     last = log[-1] if log else ""
-    return {"findings": len(fl), "latest": fl[-6:][::-1],
+    return {"findings": max((int(re.match(r"F(\d+)", x).group(1)) for x in fl), default=0),  # the highest number: F73-F80 are log lines, not headings
+            "latest": fl[-6:][::-1],
             "open_items": [l.strip()[6:].replace("**", "") for l in L if l.strip().startswith("- [ ]")][:8],
             "last_log": last if len(last) <= 120 else last[:119] + "…"}
 
