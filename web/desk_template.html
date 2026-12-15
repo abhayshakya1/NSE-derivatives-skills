@@ -240,10 +240,11 @@ function render() {
   const shortPrem = -D.trades.filter(t => t.status === "open" && t.premium < 0).reduce((a, t) => a + t.premium, 0);
   const longPrem = D.trades.filter(t => t.status === "open" && t.premium > 0).reduce((a, t) => a + t.premium, 0);
   const margin = D.book.reduce((a, b) => a + (b.margin_est || 0), 0);
+  const noPrice = D.positions.filter(p => p.mark == null).length;  // no trade in 30 days: such a leg is in no total
   const kpis = [
     ["Day P&L", inr(last?.day, true), last ? day(last.date) : "no session yet", cls(last?.day)],
     ["Total P&L", inr(last?.equity, true), "since the first entry, after costs", cls(last?.equity)],
-    ["Open trades", String(open.length), `${D.positions.length} option legs`, ""],
+    ["Open trades", String(open.length), `${D.positions.length} option legs` + (noPrice ? ` · ${noPrice} without a price, left out of the totals` : ""), ""],
     ["Opened this week", String(wk ? wk[1] : 0), wk ? wk[0] : "", ""],
     ["Opened this month", String(mo ? mo[1] : 0), mo ? mo[0] : "", ""],
     ["Premium at work", inr(shortPrem), `sold · ${inr(longPrem)} bought · margin ≈ ${inr(margin)}`, ""],

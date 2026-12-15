@@ -15,6 +15,9 @@ if __name__ == "__main__":
     print(f"P&L: day {inr(last.get('day'))} · total {inr(last.get('equity'))}")
     for b in d["book"]:
         print(f"  {b['variant']:<20} open legs {b['open_legs']:>3} · unrealized {inr(b['unrealized']):>10} · realized {inr(b['realized']):>9}")
+    k = sum(p["mark"] is None for p in d["positions"])
+    if k:
+        print(f"  NOTE: {k} open leg(s) have no price at all (no trade in 30 days) and are left out of these totals")
     print("open trades:")
     for t in d["trades"]:
         if t["status"] == "open":

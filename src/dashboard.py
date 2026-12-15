@@ -1,7 +1,7 @@
 """Paper-desk status for the dashboard page -> runs/dashboard.json: job health, book value per variant (nav.csv),
 open positions marked at the last session's 15:28, forward scoreboard with F49 consistency bands, the next ten days'
 schedule, live stock-option spreads, and research status. Read-only: market data via the read-only upstox client."""
-import glob, json, datetime as dt
+import glob, json, sys, datetime as dt
 import numpy as np, pandas as pd
 import lib, paper
 
@@ -58,8 +58,10 @@ VOLS = (-0.03, 0.0, 0.05, 0.10)  # every implied vol moves by the same number of
 def stress(op, day, inst):
     """Instant P&L of the open book under MOVES × VOLS: each leg repriced with Black-76 at the implied vol of its 15:28
     mark (forward = the underlying's 15:28 mark: index spot, or the same-expiry stock future). Legs settling on `day`
-    carry no further risk and are left out."""
-    o = op[pd.to_datetime(op.expiry).dt.date > day].dropna(subset=["mark"]).copy() if len(op) else op
+    carry no further risk and are left out. `unpriced` counts every other leg the grid leaves out: no price at all, or
+    no implied vol at its mark."""
+    live = op[pd.to_datetime(op.expiry).dt.date > day] if len(op) else op
+    o = live.dropna(subset=["mark"]).copy() if len(live) else live
     if o.empty:
         return None
     fut = inst["NSE"][(inst["NSE"].segment == "NSE_FO") & (inst["NSE"].instrument_type == "FUT")]
@@ -79,7 +81,7 @@ def stress(op, day, inst):
     i, j = np.unravel_index(np.argmin(grid), (len(MOVES), len(VOLS)))
     by = pd.Series(pnl(MOVES[i], VOLS[j])).groupby(o.variant.to_numpy()).sum()
     ok = np.isfinite(iv)
-    return {"moves": MOVES, "vols": VOLS, "pnl": grid, "legs": int(ok.sum()), "unpriced": int((~ok).sum()),
+    return {"moves": MOVES, "vols": VOLS, "pnl": grid, "legs": int(ok.sum()), "unpriced": int(len(live) - ok.sum()),
             "reprice_err": float(np.nanmax(np.abs(base - mk))) if ok.any() else None,
             "worst": {"move": MOVES[i], "vol": VOLS[j], "pnl": grid[i][j], "by_variant": {k: float(v) for k, v in by.items()}}}
 
@@ -288,7 +290,24 @@ def counts(tr):
             "exits_by_day": f(x, "%Y-%m-%d") if len(x) else {}}
 
 
+def demo():
+    """Offline self-check of the stress panel: a leg with no price is counted as unpriced, not dropped in silence."""
+    day, E = dt.date(2026, 12, 14), "2026-12-29"
+    paper.mark = lambda key, d: 100.0  # the forward of the stand-in index legs
+    T = lib.tau(pd.Timestamp(day), pd.Timestamp(E))[0]
+    mk = lib.black76(100.0, np.array([100.0, 95.0]), T, np.array([0.2, 0.25]), np.array([True, False]))
+    op = pd.DataFrame({"variant": "v", "symbol": "NIFTY", "expiry": E, "strike": [100.0, 95.0, 110.0], "opt": ["CE", "PE", "CE"],
+                       "qty": -50.0, "mark": [mk[0], mk[1], np.nan]})
+    none = pd.DataFrame(columns=["segment", "instrument_type", "expiry", "underlying_symbol", "instrument_key"])
+    s = stress(op, day, {"NSE": none})
+    assert (s["legs"], s["unpriced"]) == (2, 1) and abs(s["pnl"][MOVES.index(0.0)][VOLS.index(0.0)]) < 1e-6 and s["reprice_err"] < 1e-6, s
+    assert s["worst"]["pnl"] < 0 and stress(op.assign(expiry=str(day)), day, {"NSE": none}) is None
+    print("demo ok")
+
+
 if __name__ == "__main__":
+    if sys.argv[1:] == ["demo"]:
+        sys.exit(demo())
     inst = {e: paper.instruments(e) for e in ("NSE", "BSE")}
     allo = pd.concat([i[i.segment.isin(["NSE_FO", "BSE_FO"]) & i.instrument_type.isin(["CE", "PE"])] for i in inst.values()])
     allo["expiry"] = pd.to_datetime(allo.expiry, unit="ms").dt.date
