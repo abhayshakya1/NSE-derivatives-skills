@@ -6,6 +6,7 @@ an order and never talks to the broker.
   python lab1.py stage1               the registered selection on TRAIN -> runs/lab1/stage1.json
   python lab1.py stage2               the registered single look on VALID (needs stage1.json)
   python lab1.py carry                the registered list carried into the forward test -> runs/lab1/carry.json
+  python lab1.py stage3               the registered forward looks (after 20 and after 40 forward sessions)
   python lab1.py parity               descriptive: box (put-call parity) violations after quoted prices and entry fees
   python lab1.py log                  count the 70 variants in runs/trials.csv, once
   python lab1.py demo                 offline self-check of fills, costs, exits and the no-look-ahead property
@@ -271,19 +272,40 @@ def stage1():
     (OUT / "stage1.json").write_text(json.dumps(cand, indent=1))
 
 
-def stage2():
+def look(cand, days, alpha, label):
+    """One registered look: each rule's mean net per session over `days` against zero (one-sided t) and against the
+    random-entry control with the nearest holding time on the rule's own sessions."""
     from scipy.stats import t as tdist
-    cand = json.loads((OUT / "stage1.json").read_text())
-    assert len(sessions("valid")) == len(VALID), "replay every VALID session first"
-    s, D = stats(VALID), pd.concat([pd.read_parquet(OUT / f"day_{d}.parquet") for d in VALID])
-    alpha = 0.05 / max(len(cand), 1)
+    s, D = stats(days), pd.concat([pd.read_parquet(OUT / f"day_{d}.parquet") for d in days])
+    out = {}
     for fam, v in cand.items():
+        if not (s.variant == v).any():
+            print(f"family {fam} {v}: no session in which it could trade")
+            continue
         r = s[s.variant == v].iloc[0]
         c = control_for(stats(sorted(D[(D.variant == v) & D.eligible].day.unique())), r.h_min)  # control on the same sessions
         p = float(tdist.sf(r.t, r.sessions - 1)) if np.isfinite(r.t) else 1.0
-        ok = r.m > 0 and p < alpha and r.m > c.m
-        print(f"family {fam} {v}: VALID m {r.m:,.0f} per session over {int(r.sessions)} sessions (t {r.t:.2f}, one-sided p {p:.4f}, bar {alpha:.4f}); "
-              f"control {c.variant} m {c.m:,.0f} -> {'PASS' if ok else 'fail'}")
+        out[v] = bool(r.m > 0 and p < alpha and r.m > c.m)
+        print(f"family {fam} {v}: {label} m {r.m:,.0f} per session over {int(r.sessions)} sessions, {int(r.trades)} trades (t {r.t:.2f}, one-sided p {p:.4f}, "
+              f"bar {alpha:.4f}); control {c.variant} m {c.m:,.0f} -> {'PASS' if out[v] else 'fail'}")
+    return out
+
+
+def stage2():
+    cand = json.loads((OUT / "stage1.json").read_text())
+    assert len(sessions("valid")) == len(VALID), "replay every VALID session first"
+    look(cand, VALID, 0.05 / max(len(cand), 1), "VALID")
+
+
+def stage3():
+    """The registered forward looks: after 20 and after 40 forward sessions, on the forward sessions alone, each carried
+    rule at one-sided p < 0.05 / (2 x carried rules). Between the looks this prints nothing but the count."""
+    cand, fwd = json.loads((OUT / "carry.json").read_text()), sessions("forward")
+    if len(fwd) < 20:
+        return print(f"{len(fwd)} forward sessions recorded; the first registered look is after 20")
+    n = 40 if len(fwd) >= 40 else 20
+    print(f"registered look after {n} forward sessions ({fwd[0]}..{fwd[n - 1]}); {len(fwd)} recorded")
+    look(cand, fwd[:n], 0.05 / (2 * max(len(cand), 1)), f"FORWARD-{n}")
 
 
 def carry():
@@ -393,6 +415,9 @@ def demo():
     mom = next(x for x in R if x.name == "mom_1_10bp_3")
     assert mom.sig[13] == CALL and mom.sig[12] == 0 and (mom.sig[26:] == 0).all(), mom.sig[10:30]  # +1% seen from snapshot 13 for one minute
     assert lookback(t, 1)[13] == 1 and lookback(t, 1)[5] == -1
+    if (OUT / "stage1.json").exists() and len(sessions("valid")) == len(VALID):  # on the server: the VALID look must reproduce F98's four fails
+        res = look(json.loads((OUT / "stage1.json").read_text()), VALID, 0.0125, "VALID (re-check)")
+        assert len(res) == 4 and not any(res.values()), res
     print("demo ok")
 
 
@@ -402,5 +427,5 @@ if __name__ == "__main__":
         todo = a[1:] or sorted(f.stem[7:] for f in IN2.glob("quotes_????????.parquet") if not (OUT / f"day_{f.stem[7:]}.parquet").exists())
         run(todo)
     else:
-        {"board": lambda: board(a[1] if len(a) > 1 else "all"), "stage1": stage1, "stage2": stage2, "carry": carry, "parity": parity,
+        {"board": lambda: board(a[1] if len(a) > 1 else "all"), "stage1": stage1, "stage2": stage2, "stage3": stage3, "carry": carry, "parity": parity,
          "log": log_trials, "demo": demo}[a[0]]()
