@@ -170,12 +170,12 @@ def spreads():
 
 
 def research():
+    """Journal fields come from whatever RESEARCH.md stands next to this checkout; the laptop render replaces them
+    with the current journal's (render_desk.py), so only `trials` is the server's own."""
+    from render_desk import journal_panel
     md = (lib.ROOT / "RESEARCH.md").read_text() if (lib.ROOT / "RESEARCH.md").exists() else ""
-    fl = [l[4:] for l in md.splitlines() if l.startswith("### F")]
-    q = [l.strip()[6:] for l in md.splitlines() if l.strip().startswith("- [ ]")]
-    log = [l[2:] for l in md.splitlines() if l.startswith("- 2026")]
     trials = len(pd.read_csv(R / "trials.csv")) if (R / "trials.csv").exists() else None
-    return {"findings": len(fl), "latest": fl[-6:][::-1], "open_items": q[:8], "trials": trials, "last_log": log[-1] if log else ""}
+    return {**journal_panel(md), "trials": trials}
 
 
 STRATS = [
