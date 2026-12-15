@@ -5,6 +5,9 @@ an order and never talks to the broker.
   python lab1.py board train|valid|forward|all    leaderboard (descriptive)
   python lab1.py stage1               the registered selection on TRAIN -> runs/lab1/stage1.json
   python lab1.py stage2               the registered single look on VALID (needs stage1.json)
+  python lab1.py carry                the registered list carried into the forward test -> runs/lab1/carry.json
+  python lab1.py parity               descriptive: box (put-call parity) violations after quoted prices and entry fees
+  python lab1.py log                  count the 70 variants in runs/trials.csv, once
   python lab1.py demo                 offline self-check of fills, costs, exits and the no-look-ahead property
 Fills (registered): a signal at snapshot i fills at the next snapshot (within 30 s) where every leg has 0 < bid <= ask;
 bought legs at the ask, sold legs at the bid; exit at the first usable snapshot at or after the exit time; everything
@@ -100,8 +103,11 @@ def simulate(t, r, A=None, ok=None):
             i += 1
             continue
         due = r.exit_clock if r.exit_clock is not None else t.sec[j] + r.hold
-        x = j + 1
-        while x < n and not (all_ok(legs, x) and (t.sec[x] >= min(due, FORCE) or (r.exit_now is not None and r.exit_now[what][x]))):
+        x, hit = j + 1, False
+        while x < n:  # an exit signal seen at one snapshot is filled at the next usable one, like an entry
+            hit = hit or (r.exit_now is not None and bool(r.exit_now[what][x - 1]))
+            if all_ok(legs, x) and (hit or t.sec[x] >= min(due, FORCE)):
+                break
             x += 1
         forced = x >= n  # the tape ended first: close at the last usable snapshot after the entry (or flat at the entry)
         if forced:
@@ -269,15 +275,80 @@ def stage2():
     from scipy.stats import t as tdist
     cand = json.loads((OUT / "stage1.json").read_text())
     assert len(sessions("valid")) == len(VALID), "replay every VALID session first"
-    s = stats(VALID)
+    s, D = stats(VALID), pd.concat([pd.read_parquet(OUT / f"day_{d}.parquet") for d in VALID])
     alpha = 0.05 / max(len(cand), 1)
     for fam, v in cand.items():
         r = s[s.variant == v].iloc[0]
-        c = control_for(s, r.h_min)
+        c = control_for(stats(sorted(D[(D.variant == v) & D.eligible].day.unique())), r.h_min)  # control on the same sessions
         p = float(tdist.sf(r.t, r.sessions - 1)) if np.isfinite(r.t) else 1.0
         ok = r.m > 0 and p < alpha and r.m > c.m
         print(f"family {fam} {v}: VALID m {r.m:,.0f} per session over {int(r.sessions)} sessions (t {r.t:.2f}, one-sided p {p:.4f}, bar {alpha:.4f}); "
               f"control {c.variant} m {c.m:,.0f} -> {'PASS' if ok else 'fail'}")
+
+
+def carry():
+    """Registered Stage 3 list: per family the variant with the highest t on TRAIN + VALID together, carried forward
+    only if its mean per session is positive in both halves -> runs/lab1/carry.json."""
+    a, tr, va = stats(TRAIN + VALID), stats(TRAIN).set_index("variant").m, stats(VALID).set_index("variant").m
+    out = {}
+    for fam, g in a[a.family.isin(list("ABCDEF"))].groupby("family"):
+        b = g.sort_values("t", ascending=False).iloc[0]
+        ok = tr.get(b.variant, -1) > 0 and va.get(b.variant, -1) > 0
+        print(f"family {fam}: best t {b.variant} (m {b.m:,.0f} per session, t {b.t:.2f}, {int(b.trades)} trades; TRAIN m {tr.get(b.variant, float('nan')):,.0f}, "
+              f"VALID m {va.get(b.variant, float('nan')):,.0f}) -> {'carried forward' if ok else 'not carried'}")
+        if ok:
+            out[fam] = b.variant
+    (OUT / "carry.json").write_text(json.dumps(out, indent=1))
+
+
+def parity():
+    """Descriptive, no trades: how often a box between two recorded strikes (long call K1, short call K2, long put K2,
+    short put K1: worth K2 - K1 at expiry for certain) could be bought below, or sold above, its discounted payoff at
+    the quoted prices after entry fees. The exercise tax at expiry is left out, so the counts are upper bounds."""
+    rows = []
+    for day in sessions("all"):
+        for sym in SYMS:
+            t = load(day, sym)
+            ok, lot, n = usable(t), lib.LOT[sym], len(t.sec)
+            pv = np.exp(-lib.R * np.asarray(lib.tau(t.ts, pd.DatetimeIndex([t.expiry] * n)), float))
+            obs, hit, best = 0, 0, -np.inf
+            for a in range(len(t.K)):
+                for b in range(a + 1, len(t.K)):
+                    g = ok[:, a, 0] & ok[:, a, 1] & ok[:, b, 0] & ok[:, b, 1]
+                    if not g.any():
+                        continue
+                    ca, cb, pa, pb = t.ask[:, :, 0], t.bid[:, :, 0], t.ask[:, :, 1], t.bid[:, :, 1]
+                    w = (t.K[b] - t.K[a]) * pv
+                    buy = lot * (w - (ca[:, a] - cb[:, b] + pa[:, b] - pb[:, a])) - (
+                        lib.fees(ca[:, a], lot) + lib.fees(cb[:, b], -lot) + lib.fees(pa[:, b], lot) + lib.fees(pb[:, a], -lot))
+                    sell = lot * ((cb[:, a] - ca[:, b] + pb[:, b] - pa[:, a]) - w) - (
+                        lib.fees(cb[:, a], -lot) + lib.fees(ca[:, b], lot) + lib.fees(pb[:, b], -lot) + lib.fees(pa[:, a], lot))
+                    e = np.maximum(buy, sell)[g]
+                    obs, hit, best = obs + len(e), hit + int((e > 0).sum()), max(best, float(e.max()))
+            rows.append(dict(day=day, symbol=sym, quotes=obs, violations=hit, best_rupees=best))
+    d = pd.DataFrame(rows)
+    d.to_csv(OUT / "parity.csv", index=False)
+    g = d.groupby("symbol")
+    print(pd.DataFrame({"sessions": g.size(), "box_quotes": g.quotes.sum(), "violations": g.violations.sum(),
+                        "share": (g.violations.sum() / g.quotes.sum()).round(6), "best_rupees_per_lot": g.best_rupees.max().round(1),
+                        "sessions_with_any": g.violations.apply(lambda x: int((x > 0).sum()))}).to_string())
+
+
+def log_trials():
+    """Count the 70 roster variants in the project's trial log (runs/trials.csv), once."""
+    f = lib.ROOT / "runs/trials.csv"
+    old = pd.read_csv(f)
+    if old.name.astype(str).str.startswith("LAB1_").any():
+        return print("LAB1 rows are already in the trial log")
+    s = stats(TRAIN + VALID)
+    s = s[s.family.isin(list("ABCDEF"))].reset_index(drop=True)
+    new = pd.DataFrame({"name": "LAB1_" + s.variant, "start": "2026-10-19", "end": "2026-12-15", "days": s.sessions, "n_trades": s.trades,
+                        "total_pnl": s.m * s.sessions, "sharpe": s.m / s.sd * np.sqrt(252), "holdout": False,
+                        "n_trials": len(old.query("holdout == False")) + 1 + s.index,
+                        "notes": "LAB1 roster v1: paper replay on recorded 5-second quotes, rupees per session over TRAIN + VALID",
+                        "at": pd.Timestamp.now().isoformat(timespec="seconds")})
+    pd.concat([old, new], ignore_index=True).to_csv(f, index=False)
+    print(f"trial log: {len(old)} rows -> {len(old) + len(new)}")
 
 
 def demo():
@@ -309,6 +380,9 @@ def demo():
     assert min(gaps) >= 60 and all(x["t_out"] <= ts[np.searchsorted(sec, FORCE)] for x in many), (min(gaps), many[-1])
     fly = simulate(t, Rule("f", "F", np.where(np.arange(n) == 20, FLY, 0), 0, 0, True, None, clock(10, 0), True, 60))
     assert len(fly) == 1 and abs(fly[0]["gross"] - lot * -4.0) < 1e-9, fly  # four legs, each loses its 1-point spread
+    ex = np.arange(n) == 30
+    tz = simulate(t, Rule("z", "D", np.where(np.arange(n) == 20, STRADDLE, 0), 3600, 0, True, {STRADDLE: ex}, None, True, 60))
+    assert tz[0]["t_in"] == ts[21] and tz[0]["t_out"] == ts[31], tz  # an exit signal seen at snapshot 30 is filled at 31
     R = rules(t)
     assert len([x for x in R if x.family in "ABCDEF"]) == 70 and len({x.name for x in R}) == len(R) == 75, len(R)
     mom = next(x for x in R if x.name == "mom_1_10bp_3")
@@ -323,4 +397,5 @@ if __name__ == "__main__":
         todo = a[1:] or sorted(f.stem[7:] for f in IN2.glob("quotes_????????.parquet") if not (OUT / f"day_{f.stem[7:]}.parquet").exists())
         run(todo)
     else:
-        {"board": lambda: board(a[1] if len(a) > 1 else "all"), "stage1": stage1, "stage2": stage2, "demo": demo}[a[0]]()
+        {"board": lambda: board(a[1] if len(a) > 1 else "all"), "stage1": stage1, "stage2": stage2, "carry": carry, "parity": parity,
+         "log": log_trials, "demo": demo}[a[0]]()
