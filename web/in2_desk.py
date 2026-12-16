@@ -2,7 +2,7 @@
 """Render the IN2 Scalp Lab (option-buying experiment) dashboard HTML.
 
 Usage: in2_desk.py <in2_trades_today.json> <in2_open.json> <in2_days.json> <out.html>
-Inputs are the files in2_dash.py writes to /tmp on the server.
+Inputs are the files src/in2_dash.py writes to runs/in2/dash/ on the server; web/refresh_in2.sh fetches and renders.
 """
 import collections
 import datetime

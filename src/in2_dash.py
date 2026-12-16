@@ -1,4 +1,5 @@
-"""Export today's IN2 state for the Live Positions dashboard: /tmp/in2_trades_today.json, in2_open.json, in2_days.json.
+"""Export today's IN2 state for the Scalp Lab page (web/in2_desk.py): runs/in2/dash/in2_trades_today.json, in2_open.json,
+in2_days.json (under the project root: owner rule 14-Dec, nothing in /tmp on the server).
   python in2_dash.py [YYYYMMDD]"""
 import datetime as dt
 import glob
@@ -8,7 +9,7 @@ import sys
 import pandas as pd
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-OUT = pathlib.Path("/tmp")
+OUT = ROOT / "runs/in2/dash"
 
 
 def rid(t_in, symbol, strike, opt, hold):
@@ -16,6 +17,7 @@ def rid(t_in, symbol, strike, opt, hold):
 
 
 def main(day):
+    OUT.mkdir(parents=True, exist_ok=True)
     tf = ROOT / f"runs/in2/trades_{day}.csv"
     trades = []
     if tf.exists():
