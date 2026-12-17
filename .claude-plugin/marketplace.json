@@ -1,0 +1,17 @@
+{
+  "$schema": "https://anthropic.com/claude-code/marketplace.schema.json",
+  "name": "nse-derivatives-skills",
+  "description": "Research skills for Indian index and stock derivatives: costs, read-only market data, backtests, paper trading.",
+  "owner": {
+    "name": "Abhay Shakya",
+    "url": "https://github.com/abhayshakya1"
+  },
+  "plugins": [
+    {
+      "name": "nse-derivatives-skills",
+      "description": "Six skills for NSE/BSE options and futures research: research protocol, F&O costs, read-only Upstox data, paper desk, pre-trade risk gate, market clock and alerts.",
+      "source": "./",
+      "category": "finance"
+    }
+  ]
+}
