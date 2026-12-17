@@ -21,4 +21,6 @@ for s in fo_risk ch1 ob1_fwd ob1_it6 ob1_it7 ob1_it8 ob1_it9 render_desk dashboa
   printf '%-14s ' "$s"; "$PY" "$s.py" demo
 done
 printf '%-14s ' roundtrip; "$PY" ../skills/india-fno-costs/scripts/roundtrip.py demo
+printf '%-14s ' backtest_check; "$PY" ../skills/nse-fno-research/scripts/backtest_check.py demo
+printf '%-14s ' nse_report; "$PY" ../skills/upstox-readonly/scripts/nse_report.py demo
 echo "all self-checks passed"
