@@ -1,8 +1,10 @@
 #!/bin/sh
-# Server cron entry point (IST). tape: today's 1-min option candles. eod: refresh NSE archives, minute bars, surface.
+# Cron entry point (times are IST). tape: today's 1-min option candles. eod: refresh NSE archives, minute bars, surface.
 # eod and paper-enter also refresh runs/dashboard.json (the NSE Paper Desk page); the job's own exit code is kept.
-cd /srv/deriv/src || exit 1
-P=../env/bin/python
+# PYTHON overrides the interpreter (default: the env/ virtualenv at the repo root).
+cd "$(dirname "$0")" || exit 1
+P=${PYTHON:-../env/bin/python}
+mkdir -p ../runs
 LOG=../runs/cron_$1_$(date +%Y%m%d).log
 case "$1" in
   tape) $P collect.py options >> "$LOG" 2>&1 ;;  # 15:45 and 17:30 runs share one log
@@ -14,5 +16,6 @@ case "$1" in
   depth) $P depth.py run >> "$LOG" 2>&1 ;;  # needs a same-day token (401 otherwise); retried at 09:45 and 10:15
   in2) $P in2_collect.py run >> "$LOG" 2>&1 ;;  # IN2 quote stream + virtual scalp logger (it77); same-day token
   stream) $P stream.py run >> "$LOG" 2>&1 ;;  # D1 full chains (60 s) + 5-level depth ticks (5 s); same-day token
+  *) echo "usage: daily.sh tape|eod|paper-enter|depth|in2|stream" >&2; exit 2 ;;
 esac
 echo "exit=$? $(date)" >> "$LOG"

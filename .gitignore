@@ -1,8 +1,10 @@
-notes_hull.txt
 __pycache__/
 .env
 .venv/
+env/
 data/
 runs/
+tmp/
 web/dashboard.json
-/paper/
+web/in2_dash/
+.DS_Store

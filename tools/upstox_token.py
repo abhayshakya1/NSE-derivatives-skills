@@ -1,31 +1,35 @@
 #!/usr/bin/env python3
 """Morning Upstox token refresh, one command: opens the Upstox login in your browser, catches the OAuth
-redirect on localhost, exchanges the code for a fresh access token, rewrites the token line in .env,
-pushes .env to the research server (0600) and verifies with a read-only quote. Never prints secrets.
+redirect on localhost, exchanges the code for a fresh access token, rewrites the token line in .env and
+verifies it with a read-only quote. Never prints secrets.
 
-One-time setup: register the redirect URI below in the Upstox app settings (account.upstox.com ->
-My Apps -> your app -> edit). Upstox requires the interactive login + 2FA daily by design;
-this reduces the ritual to: run script, log in, done.
+One-time setup: create an app at account.upstox.com -> My Apps, register the redirect URL below
+(http://localhost:8787/callback), and put its key and secret in .env (see .env.example). Upstox requires the
+interactive login + 2FA every day by design (tokens expire at 03:30 IST); this reduces the ritual to: run, log in, done.
+
+Optional: DERIV_REMOTE_ENV=user@host:/path/to/repo/.env also writes the token line, and nothing else, as that
+.env on the machine that runs the collectors (mode 600; any other content of that file is replaced).
 
 Usage: python3 tools/upstox_token.py
 """
 import http.server
 import json
+import os
 import pathlib
 import subprocess
 import sys
 import urllib.parse
 import urllib.error
 import urllib.request
+import webbrowser
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-ENV = next(p for p in (ROOT / ".env", ROOT.parent / ".env") if p.exists())
+ENV = next((p for p in (ROOT / ".env", ROOT.parent / ".env") if p.exists()), ROOT / ".env")
 REDIRECT = "http://localhost:8787/callback"  # must match the redirect URL registered in the Upstox app
-SERVER, SERVER_ENV = "user@research-server", "/srv/deriv/.env"
 
 
 def env_lines():
-    return ENV.read_text().splitlines()
+    return ENV.read_text().splitlines() if ENV.exists() else []
 
 
 def find(pred):
@@ -40,12 +44,12 @@ def main():
     key = find(lambda k: "key" in k and "token" not in k)
     secret = find(lambda k: "secret" in k)
     if not (key and secret):
-        sys.exit("API key/secret not found in .env")
+        sys.exit(f"API key/secret not found in {ENV} (copy .env.example to .env and fill it in)")
 
     auth_url = ("https://api.upstox.com/v2/login/authorization/dialog?response_type=code"
                 f"&client_id={key}&redirect_uri={urllib.parse.quote(REDIRECT, safe='')}")
-    print("Opening Upstox login in Chrome (finish the login + 2FA there)...")
-    subprocess.run(["open", "-a", "Google Chrome", auth_url])  # owner rule: login via Chrome only
+    print("Opening the Upstox login in your browser (finish the login + 2FA there)...")
+    webbrowser.open(auth_url)
 
     code = {}
 
@@ -89,11 +93,12 @@ def main():
     ENV.chmod(0o600)
     print(f"token written to {ENV}")
 
-    # VPN creds stay on this Mac: strip VPN_* lines before pushing to the shared server
-    remote_env = "\n".join(l for l in env_lines() if not l.startswith("VPN_")) + "\n"
-    push = subprocess.run(["ssh", SERVER, f"umask 077; cat > {SERVER_ENV} && chmod 600 {SERVER_ENV} && echo pushed"],
-                          input=remote_env.encode(), capture_output=True)
-    print(push.stdout.decode().strip() or f"server push FAILED: {push.stderr.decode().strip()}")
+    remote = os.environ.get("DERIV_REMOTE_ENV")  # user@host:/path/.env
+    if remote:
+        host, _, path = remote.partition(":")
+        push = subprocess.run(["ssh", host, f"umask 077; cat > '{path}' && chmod 600 '{path}' && echo pushed"],
+                              input=f"UPSTOX_ACCESS_TOKEN={token}\n".encode(), capture_output=True)
+        print(push.stdout.decode().strip() or f"remote push FAILED: {push.stderr.decode().strip()}")
 
     vq = urllib.request.Request("https://api.upstox.com/v3/market-quote/ltp?"
                                 + urllib.parse.urlencode({"instrument_key": "NSE_INDEX|Nifty 50"}),
