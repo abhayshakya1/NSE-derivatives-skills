@@ -9,17 +9,18 @@ description: >-
 
 # India F&O costs
 
-Run from the repository root (two levels above this file):
+Run from the repository root (two levels above this file), or use the `/fno-cost` command:
 
 ```bash
-python skills/india-fno-costs/scripts/roundtrip.py --buy 150 --sell 165 --qty 65            # one NIFTY lot
-python skills/india-fno-costs/scripts/roundtrip.py --buy 150 --sell 165 --qty 65 --lots 4
-python skills/india-fno-costs/scripts/roundtrip.py --buy 25000 --sell 25100 --qty 65 --fut  # futures
-python skills/india-fno-costs/scripts/roundtrip.py demo                                      # self-check
+python skills/india-fno-costs/scripts/roundtrip.py NIFTY 150 165              # one lot; lot size from lib.LOT
+python skills/india-fno-costs/scripts/roundtrip.py BANKNIFTY 400 380 2        # two lots
+python skills/india-fno-costs/scripts/roundtrip.py NIFTY 25000 25100 1 fut    # futures
+python skills/india-fno-costs/scripts/roundtrip.py --buy 12 --sell 15 --qty 500   # a stock option: give the lot size
+python skills/india-fno-costs/scripts/roundtrip.py demo                       # self-check
 ```
 
-It prints the charges of each order, the estimated slippage (options), the net result and the break-even move per
-unit. `qty` is in units (one lot of NIFTY is 65 units; see `lib.LOT`).
+It prints every charge of the buy order and the sell order, the estimated slippage (options), the gross and net
+result, and the break-even move per unit and as a share of the premium.
 
 ## The model (`src/lib.py`)
 

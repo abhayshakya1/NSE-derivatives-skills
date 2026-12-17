@@ -61,6 +61,19 @@ A study is then a script that builds legs and calls `bt.run`. The `strat_*.py`, 
 are worked examples, for instance `strat_h4c_ironfly.py` (expiry-session iron fly) or `strat_s2_short_rich.py`
 (short IV-rich stock straddles).
 
+## Is a backtest real, or luck?
+
+Before believing any Sharpe ratio, count how many variants were tried on the same data and run (or `/backtest-check`):
+
+```bash
+python skills/nse-fno-research/scripts/backtest_check.py returns.csv 200            # daily returns, 200 trials
+python skills/nse-fno-research/scripts/backtest_check.py pnl.csv 50 --capital 500000  # daily rupee P&L
+```
+
+It reports Sharpe, Sortino, drawdown, tail risk, years positive, the probabilistic Sharpe ratio (this strategy
+alone) and the deflated Sharpe ratio (after picking the best of N), with a one-line verdict. A good-looking Sharpe
+with a low deflated Sharpe is what selection bias looks like.
+
 ## Pitfalls met in this project
 
 - **Time to expiry.** Weekends and holidays carry some option time value; `lib.tau` models it. If you change a

@@ -31,6 +31,13 @@ upstox.candles("NSE_INDEX|Nifty 50", "days", 1, "2026-09-28", "2026-09-21")
 upstox.intraday("NSE_INDEX|Nifty Bank")
 ```
 
+Risk report (or `/nse-report`): return, max drawdown, realised volatility and, with the day's token, at-the-money
+implied volatility against realised:
+
+```bash
+python skills/upstox-readonly/scripts/nse_report.py NIFTY BANKNIFTY RELIANCE    # from the repository root
+```
+
 Recorders (`cd src`; each writes under `runs/`):
 
 | Command | What | When (IST) |
