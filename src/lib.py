@@ -93,8 +93,8 @@ def tau(ts, expiry):
 
 
 # ---------- costs (Upstox + NSE + govt, as of 2026-09) ----------
-def fees(price, qty, inst="OPT"):
-    """Charges for one executed order. qty signed (+buy/-sell) in units. Returns rupees (>0)."""
+def fee_parts(price, qty, inst="OPT"):
+    """The charges of one executed order, part by part (rupees). qty signed (+buy/-sell) in units."""
     price, qty = np.asarray(price, float), np.asarray(qty, float)
     value = price * np.abs(qty)
     buy, sell = qty > 0, qty < 0
@@ -105,7 +105,13 @@ def fees(price, qty, inst="OPT"):
         brokerage = np.where(qty != 0, np.minimum(20.0, 0.0005 * value), 0.0)
         exch, stt, stamp = 0.0000183 * value, 0.0005 * value * sell, 0.00002 * value * buy
     sebi = 1e-6 * value
-    return brokerage + exch + sebi + stt + stamp + 0.18 * (brokerage + exch + sebi)
+    return {"brokerage": brokerage, "exchange": exch, "sebi": sebi, "stt": stt, "stamp": stamp,
+            "gst": 0.18 * (brokerage + exch + sebi)}
+
+
+def fees(price, qty, inst="OPT"):
+    """Charges for one executed order. qty signed (+buy/-sell) in units. Returns rupees (>0)."""
+    return sum(fee_parts(price, qty, inst).values())
 
 
 def exercise_stt(intrinsic, qty):
