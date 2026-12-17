@@ -38,7 +38,8 @@ def book(fwd):
                             charges=float(lib.fees(ask, lib.LOT[r.sym]) + lib.fees(bid, -lib.LOT[r.sym])) if why == "taken" else 0.0,
                             status=why))
         nav.append(dict(day=day, nav=cash, trades=n))
-    return pd.DataFrame(led), pd.DataFrame(nav)
+    cols = ["day", "sym", "side", "K", "expiry", "ts_in", "ask", "ts_out", "bid", "premium", "pnl", "charges", "status"]
+    return pd.DataFrame(led, columns=cols), pd.DataFrame(nav)  # columns even when no signal has come yet
 
 
 def main():
@@ -68,6 +69,8 @@ def demo():
     assert led.status.tolist() == ["taken", "premium>30k", "no exit quote"], led
     g = pd.DataFrame([row("2026-12-17", "NIFTY", "CE", 200.0, 0.1, -26000.0), row("2026-12-18", "NIFTY", "CE", 200.0, 300, 6000.0)])
     assert book(g)[1].day.tolist() == ["2026-12-17"]  # NAV 74,000 < 75,000: the book stops after that session
+    led, nav = book(pd.DataFrame([row("2026-12-17", "NIFTY", None, 176.9, 215.8, np.nan)]))  # day 1 had no signal
+    assert led.empty and "status" in led and nav.nav.tolist() == [100000.0], (led, nav)
     print("demo ok")
 
 
