@@ -1,7 +1,7 @@
 {
   "name": "nse-derivatives-skills",
-  "version": "1.0.0",
-  "description": "Skills and a research codebase for Indian index and stock derivatives: realistic NSE/BSE costs, a read-only Upstox data client, pre-registered backtests and a paper-trading desk. Paper trading only.",
+  "version": "1.1.0",
+  "description": "Skills and a research codebase for Indian index and stock derivatives: realistic NSE/BSE costs, a read-only Upstox data client, pre-registered backtests and a paper-trading desk, plus /fno-cost, /backtest-check and /nse-report. Paper trading only.",
   "author": {
     "name": "Abhay Shakya",
     "url": "https://github.com/abhayshakya1"
@@ -9,5 +9,18 @@
   "homepage": "https://github.com/abhayshakya1/NSE-derivatives-skills",
   "repository": "https://github.com/abhayshakya1/NSE-derivatives-skills",
   "license": "MIT",
-  "keywords": ["nse", "bse", "nifty", "banknifty", "sensex", "options", "derivatives", "backtesting", "paper-trading", "upstox", "india", "quant"]
+  "keywords": [
+    "nse",
+    "bse",
+    "nifty",
+    "banknifty",
+    "sensex",
+    "options",
+    "derivatives",
+    "backtesting",
+    "paper-trading",
+    "upstox",
+    "india",
+    "quant"
+  ]
 }

@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.1.0 (2026-12-17)
+
+- Three slash commands: `/fno-cost` (every charge of a trade and its break-even), `/backtest-check` (probabilistic
+  and deflated Sharpe ratio, drawdown, tail risk, a verdict) and `/nse-report` (return, drawdown, realised volatility,
+  and at-the-money implied volatility against realised when a token is set).
+- `lib.fee_parts`: the cost model split into brokerage, exchange charges, SEBI fee, STT, stamp duty and GST;
+  `lib.fees` is their sum, unchanged.
+- README: a question-first guide to the skills, real command outputs, prompts to try, references.
+- `AGENTS.md` for other coding agents; `examples/returns_example.csv` (synthetic) to try `/backtest-check` on.
+
 ## 1.0.0 (2026-12-17)
 
 First public release.

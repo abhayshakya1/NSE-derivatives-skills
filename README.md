@@ -38,8 +38,9 @@ BANKNIFTY, FINNIFTY, MIDCPNIFTY, SENSEX and NSE stock options and futures: **86 
 clean failures, a cost model calibrated on live quotes, a read-only market-data client, a backtester with a holdout
 guard, and a paper desk that has traded the surviving ideas at live prices since 30 September 2026.
 
-The tooling is packaged as [Claude Code](https://claude.com/claude-code) skills, so an agent can run a study with
-the same discipline: write the test down first, keep costs on, count every trial, and report what failed.
+The tooling is packaged as [Claude Code](https://claude.com/claude-code) skills and three one-line commands, so an
+agent can run a study with the same discipline: write the test down first, keep costs on, count every trial, and
+report what failed.
 
 ## Install
 
@@ -66,16 +67,77 @@ cp .env.example .env            # Upstox API key and secret; needed only for liv
 env/bin/python src/lib.py       # prints "lib self-checks passed"
 ```
 
-## The skills
+Then try `/fno-cost NIFTY 150 165`, `/nse-report NIFTY BANKNIFTY` or `/backtest-check examples/returns_example.csv 100`.
+Other coding agents (Codex, Cursor, Copilot and the like) can start from [AGENTS.md](AGENTS.md).
 
-| Skill | What it does | Ask Claude |
+## Ask it a question
+
+Each skill answers one question; three of them also come as one-line commands.
+
+| The question | Skill | Command |
 | --- | --- | --- |
-| [`nse-fno-research`](skills/nse-fno-research/SKILL.md) | Register a test, backtest with costs, count trials, gate the holdout, report the outcome | *"Does selling a NIFTY strangle the day before expiry work after costs?"* |
-| [`india-fno-costs`](skills/india-fno-costs/SKILL.md) | Brokerage, STT, exchange charges, stamp duty, GST, slippage and break-even | *"What does a one-lot NIFTY option round trip really cost?"* |
-| [`upstox-readonly`](skills/upstox-readonly/SKILL.md) | Quotes, depth, option chains and candles; recorders to parquet | *"Record the NIFTY option chain every minute today."* |
-| [`paper-desk`](skills/paper-desk/SKILL.md) | Paper entries at live marks, settlement, daily NAV, an HTML desk | *"How is the paper book doing, and what squares off this week?"* |
-| [`fo-risk`](skills/fo-risk/SKILL.md) | Pre-trade gate: contract, lots, freeze quantity, ticks, naked shorts, costs | *"Risk-check this bull put spread."* |
-| [`nse-alerts`](skills/nse-alerts/SKILL.md) | Market clock, holidays, quotes and one-shot price alerts | *"Is the market open? Tell me if NIFTY falls below 25,000."* |
+| What does this trade really cost? | [`india-fno-costs`](skills/india-fno-costs/SKILL.md) | `/fno-cost NIFTY 150 165` |
+| Is my backtest real, or luck? | [`nse-fno-research`](skills/nse-fno-research/SKILL.md) | `/backtest-check returns.csv 200` |
+| How risky is this underlying right now? | [`upstox-readonly`](skills/upstox-readonly/SKILL.md) | `/nse-report NIFTY BANKNIFTY` |
+| Has this idea been tested already? | [`nse-fno-research`](skills/nse-fno-research/SKILL.md) | [docs/FINDINGS.md](docs/FINDINGS.md) |
+| How is my paper book doing, and what squares off this week? | [`paper-desk`](skills/paper-desk/SKILL.md) | |
+| May I paper-trade this order? | [`fo-risk`](skills/fo-risk/SKILL.md) | |
+| Is the market open? Tell me if NIFTY crosses 25,000. | [`nse-alerts`](skills/nse-alerts/SKILL.md) | |
+
+## Commands
+
+**`/fno-cost NIFTY 150 165`**: one NIFTY lot bought at ₹150 and sold at ₹165.
+
+```text
+NIFTY option · 1 lot × 65 units · buy ₹150.00 → sell ₹165.00
+
+                     buy order  sell order       total
+brokerage                20.00       20.00       40.00
+exchange charges          3.46        3.81        7.27
+SEBI fee                  0.01        0.01        0.02
+STT                       0.00       16.09       16.09
+stamp duty                0.29        0.00        0.29
+GST                       4.23        4.29        8.51
+charges                  27.99       44.20       72.19
+slippage (est.)                                  48.87
+gross P&L                                       975.00
+net P&L                                         853.94
+
+break-even move: ₹1.86 per unit, 1.24% of the buy price
+```
+
+**`/nse-report NIFTY BANKNIFTY SENSEX RELIANCE`**: daily closes to 16 Dec 2026. The two implied-volatility columns
+need the day's Upstox token; everything else works without one.
+
+```text
+TICKER              LAST   RETURN   MAX DD     VOL  VOL 1M  ATM IV   IV-RV
+NIFTY          25,666.70    -0.4%   -15.6%   14.9%   15.9%   12.6%    -3.3
+BANKNIFTY      63,250.95    +7.3%   -18.3%   18.7%   22.1%   16.4%    -5.7
+SENSEX         83,537.32    -1.0%   -16.5%   15.2%   16.0%   14.1%    -1.9
+RELIANCE        1,240.00   -19.3%   -27.3%   24.8%   21.2%   19.8%    -1.5
+```
+
+**`/backtest-check examples/returns_example.csv 100`**: synthetic returns that look good (Sharpe 0.84, eight
+positive years out of nine) until you count the hundred variants it took to find them.
+
+```text
+Sharpe (annual)     0.84
+max drawdown        -19.5%
+years positive      8 of 9
+PSR (vs 0)          99.5%   P(true Sharpe > 0) for this one strategy
+DSR (100 trials)    51.6%   the same after picking the best of 100
+
+verdict: UNCLEAR: positive, but not clearly beyond what the best of 100 tries gives by chance.
+```
+
+## Try these prompts
+
+- *"What does a BANKNIFTY option scalp from ₹400 to ₹420 cost, two lots?"*
+- *"I tried 60 parameter sets; these are the daily returns of the best one. Is it real?"*
+- *"Compare implied and realised volatility for NIFTY and BANKNIFTY."*
+- *"Has an opening-range breakout on NIFTY been tested here? What happened?"*
+- *"Register and backtest a short strangle the day before NIFTY expiry, costs on."*
+- *"Risk-check a NIFTY 25,000/24,900 bull put spread, one lot."*
 
 ## What the research found
 
@@ -159,11 +221,14 @@ Live recorders need the day's Upstox token: run `python3 tools/upstox_token.py` 
 ```text
 .
 ├── .claude-plugin/      plugin and marketplace manifests, icon
-├── skills/              the six skills, one SKILL.md each
+├── skills/              the six skills, one SKILL.md each, with their scripts
+├── commands/            /fno-cost, /backtest-check, /nse-report
 ├── src/                 lib, backtester, data pipeline, strategies, studies, paper desk, recorders
 ├── web/                 desk template, renderers and refresh scripts
 ├── tools/               Upstox token helper
 ├── docs/FINDINGS.md     every published finding
+├── examples/            a synthetic returns file to try /backtest-check on
+├── AGENTS.md            the same guide for other coding agents
 └── tests/selfcheck.sh   offline self-checks, also run in CI
 ```
 
@@ -185,11 +250,21 @@ finding titles. A few scripts on volatility forecasting models are not part of t
 ## Development
 
 ```bash
-bash tests/selfcheck.sh      # lib self-checks, the Upstox guard and 17 script demos; no data, token or network
+bash tests/selfcheck.sh      # lib self-checks, the Upstox guard and 19 script demos; no data, token or network
 ```
 
 CI runs the same checks on every push. Contributions are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md); new
 studies start as a registered proposal.
+
+## References
+
+- Black (1976): pricing options on futures, the Black-76 model in `lib.py`.
+- Corsi (2009): the HAR model of realised volatility (`har.py`).
+- Bailey and López de Prado (2014): the deflated Sharpe ratio (`lib.deflated_sharpe`, `/backtest-check`).
+- Roll (1984); Abdi and Ranaldo (2017): effective spreads estimated from prices (`validate_spread.py`).
+- Goyal and Saretto (2009): the cross-section of option returns and volatility (`strat_s1_xsvol.py`).
+- Moreira and Muir (2017): volatility-managed portfolios (`v1_volmgd.py`).
+- Heston et al. (2023): option momentum (`strat_s4_optmom.py`).
 
 ## License
 

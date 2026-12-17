@@ -9,7 +9,7 @@
   "plugins": [
     {
       "name": "nse-derivatives-skills",
-      "description": "Six skills for NSE/BSE options and futures research: research protocol, F&O costs, read-only Upstox data, paper desk, pre-trade risk gate, market clock and alerts.",
+      "description": "Six skills and three commands for NSE/BSE options and futures research: costs and break-even, backtest reality checks, risk reports, read-only data, a paper desk, a pre-trade gate, market clock.",
       "source": "./",
       "category": "finance"
     }
